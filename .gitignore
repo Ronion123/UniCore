@@ -68,3 +68,8 @@ backups/
 *.bak
 *.orig
 *.rej
+
+# 原型检查产物（可重新生成）
+prototype/shots/
+prototype/tiles/
+prototype/.taste-skill/

@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniCore · 控制台原型</title>
+<meta name="description" content="统一容器与虚拟化管理中心的管理端原型：总览、实例、会话、模板、节点、接入与审计。">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f4f4f4; --p-ink: #111111; --p-muted: #6b6b6b;
+  --p-accent: #1a4be0; --p-action: #1a4be0; --p-action-ink: #ffffff;
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-text: "Outfit", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); }
+
+.proto { display: flex; flex-direction: column; height: 100%; padding: 0; }
+.proto-bar {
+  display: flex; align-items: center; gap: 14px;
+  flex: 0 0 auto; height: 38px; padding: 0 16px;
+  font-size: 12px; color: #4b4b4b;
+  background: #fbfbfa; border-bottom: 1px solid rgba(17,17,17,.1);
+}
+.proto-bar b { font-weight: 500; color: #111; }
+.proto-bar span { font-family: var(--font-mono); font-size: 11px; color: #6b6b6b; }
+.proto-bar a { color: #1a4be0; text-decoration: none; }
+.proto-bar a:hover { text-decoration: underline; }
+.proto-bar .sp { flex: 1; }
+
+.proto-frame { flex: 1; min-height: 0; padding: 12px; }
+.uc-app { position: relative; height: 100%; }
+.uc-app > .uc-shell { height: 100%; border-radius: 12px; box-shadow: 0 1px 2px rgba(17,17,17,.06), 0 12px 32px rgba(17,17,17,.07); }
+
+[data-view] { display: none; }
+[data-view].is-on { display: block; }
+.uc-body--pad[data-view].is-on { display: block; }
+
+/* 详情视图占满，内部自己滚动 */
+#v-instance.is-on { display: flex; flex-direction: column; height: 100%; }
+
+.row-link { cursor: pointer; }
+.row-link:focus-visible { outline: 2px solid var(--p-accent); outline-offset: -2px; }
+
+.uc-filter { display: flex; gap: 4px; align-items: center; }
+.uc-filter button {
+  height: 26px; padding: 0 9px; font: inherit; font-size: 12px; color: var(--p-muted);
+  background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer;
+}
+.uc-filter button:hover { background: var(--p-surface); }
+.uc-filter button.is-on { color: var(--p-ink); background: var(--p-surface); border-color: rgba(17,17,17,.1); font-weight: 500; }
+
+.uc-term__tabs { display: flex; gap: 4px; padding: 8px 13px 0; }
+.uc-term__tab { height: auto; padding: 3px 8px; font-family: var(--font-mono); font-size: 11px; color: #8c8f83; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); border-radius: 5px; }
+.uc-term__tab.is-on { color: #fff; background: rgba(255,255,255,.12); }
+
+.uc-log { display: grid; gap: 0; font-family: var(--font-mono); font-size: 11.5px; }
+.uc-log__row { display: grid; grid-template-columns: 84px 58px minmax(0,1fr); gap: 10px; padding: 5px 13px; border-bottom: 1px solid var(--uc-line-soft); }
+.uc-log__row time { color: var(--uc-muted); }
+.uc-log__row b { font-weight: 500; color: var(--uc-accent); }
+.uc-log__row span { overflow-wrap: anywhere; }
+
+.uc-metrics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; padding: 13px; }
+.uc-metric { padding: 11px; border: 1px solid var(--uc-line); border-radius: 9px; }
+.uc-metric__k { font-size: 11.5px; color: var(--uc-muted); }
+.uc-metric__v { margin-top: 4px; font-family: var(--font-mono); font-size: 17px; }
+.uc-spark { display: flex; align-items: flex-end; gap: 2px; height: 34px; margin-top: 8px; }
+.uc-spark i { flex: 1; background: rgba(26,75,224,.16); border-radius: 2px 2px 0 0; }
+.uc-spark i.is-hi { background: rgba(26,75,224,.42); }
+</style>
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<div class="proto">
+  <div class="proto-bar">
+    <b>UniCore 控制台原型</b>
+    <span>v0.1 · 静态数据 · 仅管理员</span>
+    <span class="sp"></span>
+    <a href="index.html">← 返回产品页</a>
+    <a href="architecture.html">架构与流程</a>
+  </div>
+
+  <div class="proto-frame">
+    <div class="uc uc-app" id="app">
+      <div class="uc-shell">
+
+        <!-- ══ 左 rail：7 个模块 ══ -->
+        <aside class="uc-rail">
+          <div class="uc-rail__brand">
+            <span class="uc-rail__mark" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11V7l3-2 3 2v4M8 11V5l3-2 3 2v6"/></svg>
+            </span>
+            UniCore
+          </div>
+
+          <p class="uc-rail__group">工作台</p>
+          <button class="uc-nav is-on" data-go="overview" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>
+            <span>总览</span>
+          </button>
+
+          <p class="uc-rail__group">运行</p>
+          <button class="uc-nav" data-go="instances" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/><path d="M5 5h.01M5 11h.01"/></svg>
+            <span>实例</span><em>47</em>
+          </button>
+          <button class="uc-nav" data-go="sessions" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/></svg>
+            <span>会话</span><em>12</em>
+          </button>
+
+          <p class="uc-rail__group">环境</p>
+          <button class="uc-nav" data-go="templates" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/><path d="M2.7 5 8 7.8 13.3 5M8 7.8v6"/></svg>
+            <span>环境模板</span><em>18</em>
+          </button>
+          <button class="uc-nav" data-go="images" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 10.5 6 7l3.2 3.2M9.4 8.6 11 7l2.5 2.4"/><circle cx="10.2" cy="5.2" r="1"/></svg>
+            <span>镜像</span><em>9</em>
+          </button>
+
+          <p class="uc-rail__group">基础设施</p>
+          <button class="uc-nav" data-go="nodes" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="4" rx="1"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/><path d="M5 4.5h.01M5 11.5h.01"/></svg>
+            <span>节点</span><em>3</em>
+          </button>
+
+          <p class="uc-rail__group">平台</p>
+          <button class="uc-nav" data-go="platforms" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5.6 5.6V2.9M10.4 5.6V2.9M2.9 10.4h10.2M4.4 2.9h7.2v3.6H4.4z"/><path d="M2.9 13.1h10.2"/></svg>
+            <span>业务平台接入</span><em>4</em>
+          </button>
+          <button class="uc-nav" data-go="audit" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 2.5h9v11h-9z"/><path d="M5.8 5.6h5.4M5.8 8h5.4M5.8 10.4h3.2"/></svg>
+            <span>审计</span>
+          </button>
+
+          <div class="uc-rail__foot">
+            <b>管理员 · ronin</b>
+            单管理端，无教师/学生入口
+          </div>
+        </aside>
+
+        <!-- ══ 主区 ══ -->
+        <div class="uc-main">
+          <div class="uc-bar">
+            <span class="uc-bar__crumb"><i>UniCore</i><i>/</i><b id="crumb">总览</b></span>
+            <span class="uc-spacer"></span>
+            <span class="uc-search">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/></svg>
+              <span>搜索实例、会话、模板</span><span class="uc-kbd">/</span>
+            </span>
+            <button class="uc-btn uc-btn--sm" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v7M5 7.2 8 10l3-2.8"/><path d="M3.5 12.5h9"/></svg>
+              导出
+            </button>
+          </div>
+
+          <div class="uc-body">
+
+            <!-- ─────────── 总览 ─────────── -->
+            <section class="uc-body--pad is-on" data-view="overview">
+              <div class="uc-head">
+                <div>
+                  <h1>机房负载</h1>
+                  <p>三台节点、四十七个运行实例、十二个会话。以下数字全部来自节点心跳，不是静态配置。</p>
+                </div>
+                <div class="uc-head__act">
+                  <button class="uc-btn" data-go="nodes" type="button">查看节点</button>
+                  <button class="uc-btn uc-btn--pri" data-go="wizard" type="button">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                    新建实例
+                  </button>
+                </div>
+              </div>
+
+              <div class="uc-fleet">
+                <span><b>3</b><i>节点</i></span>
+                <span><b>47</b><i>实例</i></span>
+                <span><b>12</b><i>会话</i></span>
+                <span><b>18</b><i>模板</i></span>
+                <span><b>2</b><i>排队</i></span>
+                <span><b>1</b><i>告警</i></span>
+              </div>
+
+              <div class="uc-tiles">
+                <div class="uc-tile">
+                  <div class="uc-tile__k"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/></svg>运行中的容器</div>
+                  <div class="uc-tile__v">34</div>
+                  <div class="uc-tile__s">31 运行 · 2 停止 · 1 异常</div>
+                </div>
+                <div class="uc-tile">
+                  <div class="uc-tile__k"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="11" height="9" rx="1"/><path d="M2.5 6h11"/></svg>虚拟机</div>
+                  <div class="uc-tile__v">13</div>
+                  <div class="uc-tile__s">11 运行 · 1 停止 · 1 创建中</div>
+                </div>
+                <div class="uc-tile">
+                  <div class="uc-tile__k"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/></svg>活跃会话</div>
+                  <div class="uc-tile__v">12</div>
+                  <div class="uc-tile__s">3 个 30 分钟内到期</div>
+                </div>
+                <div class="uc-tile">
+                  <div class="uc-tile__k"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/></svg>已发布模板</div>
+                  <div class="uc-tile__v">14</div>
+                  <div class="uc-tile__s">4 草稿 · 2 测试中</div>
+                </div>
+              </div>
+
+              <div class="uc-2col">
+                <div class="uc-panel">
+                  <div class="uc-panel__hd"><h2>节点水位</h2><span class="uc-meta uc-chip">按 request 计</span></div>
+                  <div class="uc-nodes" style="padding:11px 13px">
+                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                      <div class="uc-node__id"><b>uc-worker-01</b><small>docker · 8C / 32G · 14 实例</small></div>
+                      <div class="uc-meters">
+                        <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:62%"></i></span><span class="uc-meter__v">4.9 / 8</span></div>
+                        <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:71%"></i></span><span class="uc-meter__v">22.7 / 32 G</span></div>
+                      </div>
+                    </div>
+                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                      <div class="uc-node__id"><b>uc-worker-02</b><small>docker · 8C / 32G · 11 实例</small></div>
+                      <div class="uc-meters">
+                        <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:44%"></i></span><span class="uc-meter__v">3.5 / 8</span></div>
+                        <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:55%"></i></span><span class="uc-meter__v">17.6 / 32 G</span></div>
+                      </div>
+                    </div>
+                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                      <div class="uc-node__id"><b>pve-node-01</b><small>proxmox · 32C / 128G · 13 VM</small></div>
+                      <div class="uc-meters">
+                        <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i class="is-warn" style="--w:81%"></i></span><span class="uc-meter__v">25.9 / 32</span></div>
+                        <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:68%"></i></span><span class="uc-meter__v">87 / 128 G</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="uc-panel">
+                  <div class="uc-panel__hd"><h2>创建队列</h2><span class="uc-meta uc-chip">并发上限 5</span></div>
+                  <div class="uc-task">
+                    <b>S20261210-0016 · tpl-ubuntu-desktop</b><em>3 / 5</em>
+                    <div class="uc-task__bar"><span class="uc-bar-track"><i style="--w:60%"></i></span></div>
+                  </div>
+                  <div class="uc-task">
+                    <b>S20261210-0015 · tpl-ros2-jazzy</b><em>排队中</em>
+                    <div class="uc-task__bar"><span class="uc-bar-track"><i style="--w:0%"></i></span></div>
+                  </div>
+                  <div class="uc-task">
+                    <b>S20261210-0014 · tpl-gazebo-desktop</b><em>完成</em>
+                    <div class="uc-task__bar"><span class="uc-bar-track"><i style="--w:100%"></i></span></div>
+                  </div>
+                  <div class="uc-panel__hd" style="border-top:1px solid var(--uc-line-soft);border-bottom:0"><h2>最近事件</h2></div>
+                  <ul class="uc-list">
+                    <li><time>12:04</time><span><b>uc-i-0431 已就绪</b><small>会话 S20261210-0014 · 耗时 38s</small></span></li>
+                    <li><time>11:58</time><span><b>pve-node-01 CPU 超过 80%</b><small>已暂停向该节点调度新实例</small></span></li>
+                    <li><time>11:41</time><span><b>镜像 ros2-jazzy 引用已固定</b><small>@sha256:cc58b4… · 模板 1.4.0 发布</small></span></li>
+                  </ul>
+                </div>
+              </div>
+            </section>
+
+            <!-- ─────────── 实例 ─────────── -->
+            <section class="uc-body--pad" data-view="instances">
+              <div class="uc-head">
+                <div>
+                  <h1>运行实例</h1>
+                  <p>容器与虚拟机分两个列表。生命周期动词不同，不混排；状态词表共用一套。</p>
+                </div>
+                <div class="uc-head__act">
+                  <button class="uc-btn" type="button">批量停止</button>
+                  <button class="uc-btn uc-btn--pri" data-go="wizard" type="button">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+                    新建实例
+                  </button>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+                <div class="uc-filter" data-tabs>
+                  <button class="is-on" data-tab="ct" type="button">容器 34</button>
+                  <button data-tab="vm" type="button">虚拟机 13</button>
+                </div>
+                <div class="uc-filter" data-stfilter>
+                  <button class="is-on" data-st="all" type="button">全部</button>
+                  <button data-st="ok" type="button">运行中</button>
+                  <button data-st="bad" type="button">异常</button>
+                  <button data-st="idle" type="button">已停止</button>
+                </div>
+              </div>
+
+              <!-- 容器表 -->
+              <div class="uc-panel" data-pane="ct">
+                <table class="uc-table">
+                  <thead>
+                    <tr>
+                      <th>实例</th><th>状态</th><th>镜像</th><th>归属会话</th><th>节点</th><th>规格</th><th>运行时长</th><th style="text-align:right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="row-link" data-open="uc-i-0431" data-st="ok">
+                      <td><span class="uc-name"><b>uc-i-0431</b><small>ros2-lab-01</small></span></td>
+                      <td><span class="uc-st uc-st--ok">运行中</span></td>
+                      <td><span class="uc-chip">ros2-jazzy:1.4.0</span></td>
+                      <td class="num dim">S20261210-0014</td>
+                      <td class="dim">uc-worker-01</td>
+                      <td class="num">4C / 8G</td>
+                      <td class="num dim">42m</td>
+                      <td><span class="act">
+                        <button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m5.2 7 1.6 1.4-1.6 1.4M8.6 10h2.2"/></svg></button>
+                        <button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button>
+                      </span></td>
+                    </tr>
+                    <tr class="row-link" data-open="uc-i-0430" data-st="ok">
+                      <td><span class="uc-name"><b>uc-i-0430</b><small>rag-vector-db</small></span></td>
+                      <td><span class="uc-st uc-st--ok">运行中</span></td>
+                      <td><span class="uc-chip">milvus:v2.4</span></td>
+                      <td class="num dim">S20261210-0011</td>
+                      <td class="dim">uc-worker-02</td>
+                      <td class="num">2C / 4G</td>
+                      <td class="num dim">1h 08m</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m5.2 7 1.6 1.4-1.6 1.4M8.6 10h2.2"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                    <tr class="row-link" data-open="uc-i-0428" data-st="bad">
+                      <td><span class="uc-name"><b>uc-i-0428</b><small>gazebo-sim-03</small></span></td>
+                      <td><span class="uc-st uc-st--bad">异常</span></td>
+                      <td><span class="uc-chip">humble-course-classic</span></td>
+                      <td class="num dim">S20261210-0009</td>
+                      <td class="dim">uc-worker-01</td>
+                      <td class="num">4C / 8G</td>
+                      <td class="num dim">—</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m5.2 7 1.6 1.4-1.6 1.4M8.6 10h2.2"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                    <tr class="row-link" data-open="uc-i-0426" data-st="idle">
+                      <td><span class="uc-name"><b>uc-i-0426</b><small>python-lab-07</small></span></td>
+                      <td><span class="uc-st">已停止</span></td>
+                      <td><span class="uc-chip">python:3.11-slim</span></td>
+                      <td class="num dim">S20261210-0004</td>
+                      <td class="dim">uc-worker-02</td>
+                      <td class="num">1C / 2G</td>
+                      <td class="num dim">—</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m5.2 7 1.6 1.4-1.6 1.4M8.6 10h2.2"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- 虚拟机表 -->
+              <div class="uc-panel" data-pane="vm" hidden>
+                <table class="uc-table">
+                  <thead>
+                    <tr>
+                      <th>虚拟机</th><th>状态</th><th>系统镜像</th><th>归属会话</th><th>节点</th><th>规格</th><th>IP</th><th style="text-align:right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="row-link" data-open="uc-v-0112" data-st="ok">
+                      <td><span class="uc-name"><b>uc-v-0112</b><small>plc-training-04</small></span></td>
+                      <td><span class="uc-st uc-st--ok">运行中</span></td>
+                      <td><span class="uc-chip">win11-plc-1.2</span></td>
+                      <td class="num dim">S20261210-0013</td>
+                      <td class="dim">pve-node-01</td>
+                      <td class="num">4C / 8G</td>
+                      <td class="num dim">172.30.4.12</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="11" height="8" rx="1"/><path d="M6 13.5h4"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                    <tr class="row-link" data-open="uc-v-0111" data-st="ok">
+                      <td><span class="uc-name"><b>uc-v-0111</b><small>ubuntu-server-02</small></span></td>
+                      <td><span class="uc-st uc-st--ok">运行中</span></td>
+                      <td><span class="uc-chip">ubuntu-2204-base</span></td>
+                      <td class="num dim">S20261210-0010</td>
+                      <td class="dim">pve-node-01</td>
+                      <td class="num">8C / 16G</td>
+                      <td class="num dim">172.30.4.11</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="11" height="8" rx="1"/><path d="M6 13.5h4"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                    <tr class="row-link" data-open="uc-v-0109" data-st="warn">
+                      <td><span class="uc-name"><b>uc-v-0109</b><small>win11-plc-05</small></span></td>
+                      <td><span class="uc-st uc-st--warn">创建中</span></td>
+                      <td><span class="uc-chip">win11-plc-1.2</span></td>
+                      <td class="num dim">S20261210-0013</td>
+                      <td class="dim">pve-node-01</td>
+                      <td class="num">4C / 8G</td>
+                      <td class="num dim">—</td>
+                      <td><span class="act"><button class="uc-btn uc-btn--ghost" title="控制台" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="11" height="8" rx="1"/><path d="M6 13.5h4"/></svg></button><button class="uc-btn uc-btn--ghost" title="更多" type="button"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.5" cy="8" r="1.1"/></svg></button></span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 会话 ─────────── -->
+            <section class="uc-body--pad" data-view="sessions">
+              <div class="uc-head">
+                <div>
+                  <h1>运行会话</h1>
+                  <p>会话是业务平台唯一需要持有的标识。一个会话可以挂多个实例；释放实例不等于关闭会话。</p>
+                </div>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>会话</th><th>状态</th><th>业务平台</th><th>业务用户</th><th>模板</th><th>实例</th><th>创建</th><th>到期</th></tr></thead>
+                  <tbody>
+                    <tr class="row-link" data-open="uc-i-0431">
+                      <td class="num"><b>S20261210-0014</b></td>
+                      <td><span class="uc-st uc-st--ok">活跃</span></td>
+                      <td>teachos</td><td class="num dim">student_0192</td>
+                      <td><span class="uc-chip">tpl-ros2-jazzy</span></td>
+                      <td class="num">2</td><td class="num dim">12:03</td><td class="num dim">14:03</td>
+                    </tr>
+                    <tr><td class="num"><b>S20261210-0013</b></td><td><span class="uc-st uc-st--ok">活跃</span></td><td>embodied-sim</td><td class="num dim">u_8842</td><td><span class="uc-chip">tpl-win11-plc</span></td><td class="num">2</td><td class="num dim">11:52</td><td class="num dim">15:52</td></tr>
+                    <tr><td class="num"><b>S20261210-0011</b></td><td><span class="uc-st uc-st--ok">活跃</span></td><td>teachos</td><td class="num dim">student_0177</td><td><span class="uc-chip">tpl-rag-lab</span></td><td class="num">3</td><td class="num dim">11:31</td><td class="num dim">13:31</td></tr>
+                    <tr><td class="num"><b>S20261210-0009</b></td><td><span class="uc-st uc-st--bad">异常</span></td><td>embodied-sim</td><td class="num dim">u_8811</td><td><span class="uc-chip">tpl-gazebo-desktop</span></td><td class="num">1</td><td class="num dim">10:58</td><td class="num dim">12:58</td></tr>
+                    <tr><td class="num"><b>S20261210-0004</b></td><td><span class="uc-st">已关闭</span></td><td>teachos</td><td class="num dim">student_0150</td><td><span class="uc-chip">tpl-python-basic</span></td><td class="num">0</td><td class="num dim">09:12</td><td class="num dim">11:12</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 模板 ─────────── -->
+            <section class="uc-body--pad" data-view="templates">
+              <div class="uc-head">
+                <div>
+                  <h1>环境模板</h1>
+                  <p>模板发布后不可修改，只能新建版本。已发布版本固定镜像 digest，标签被覆盖也不会换掉运行环境。</p>
+                </div>
+                <div class="uc-head__act"><button class="uc-btn uc-btn--pri" type="button">新建模板</button></div>
+              </div>
+              <div class="uc-banner">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.6 14 13H2z"/><path d="M8 6.4v3M8 11h.01"/></svg>
+                <b>2 个模板有待生效的改动</b><span>tpl-ros2-jazzy 的规格已改，需要重新发布才对新建实例生效</span>
+                <span class="uc-banner__act"><button class="uc-btn uc-btn--sm" type="button">去发布</button></span>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>模板</th><th>状态</th><th>运行时</th><th>镜像 @ digest</th><th>版本</th><th>授权平台</th><th>引用实例</th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="uc-name"><b>tpl-ros2-jazzy</b><small>ROS2 Jazzy 基础开发</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ros2-jazzy@sha256:cc58b4…</td><td class="num">1.4.0</td><td>2</td><td class="num">6</td></tr>
+                    <tr><td><span class="uc-name"><b>tpl-ubuntu-desktop</b><small>Ubuntu 桌面实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ubuntu-desktop@sha256:9f2c71…</td><td class="num">1.1.0</td><td>1</td><td class="num">14</td></tr>
+                    <tr><td><span class="uc-name"><b>tpl-win11-plc</b><small>Windows 11 组态实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">win11-plc.qcow2 · 模板 9001</td><td class="num">1.2.0</td><td>1</td><td class="num">5</td></tr>
+                    <tr><td><span class="uc-name"><b>tpl-rag-lab</b><small>RAG 与向量检索</small></span></td><td><span class="uc-st uc-st--warn">测试中</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">rag-lab@sha256:41ab0e…</td><td class="num">0.9.2</td><td>—</td><td class="num">0</td></tr>
+                    <tr><td><span class="uc-name"><b>tpl-ubuntu-server</b><small>Ubuntu Server 2204</small></span></td><td><span class="uc-st">草稿</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">ubuntu-2204-base · 模板 9002</td><td class="num">—</td><td>—</td><td class="num">0</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 镜像 ─────────── -->
+            <section class="uc-body--pad" data-view="images">
+              <div class="uc-head">
+                <div>
+                  <h1>镜像</h1>
+                  <p>UniCore 只管镜像资产的版本与授权；制品本身存在 Harbor。这里记录的是 digest，不是标签。</p>
+                </div>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>镜像</th><th>运行时</th><th>digest</th><th>大小</th><th>扫描</th><th>模板引用</th><th>最近拉取</th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="uc-name"><b>ros-environments/ros2-jazzy</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:cc58b4…</td><td class="num">4.6 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">3</td><td class="num dim">12:01</td></tr>
+                    <tr><td><span class="uc-name"><b>desktop-environments/ubuntu-desktop</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:9f2c71…</td><td class="num">2.9 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">2</td><td class="num dim">11:44</td></tr>
+                    <tr><td><span class="uc-name"><b>win11-plc.qcow2</b><small>对象存储 · 导入任务 #14</small></span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">sha256:7d31fa…</td><td class="num">38 GB</td><td><span class="uc-st uc-st--warn uc-st--plain">未扫描</span></td><td class="num">1</td><td class="num dim">昨天</td></tr>
+                    <tr><td><span class="uc-name"><b>ai-environments/pytorch-cu121</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:0e9b52…</td><td class="num">8.1 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">0</td><td class="num dim">昨天</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 节点 ─────────── -->
+            <section class="uc-body--pad" data-view="nodes">
+              <div class="uc-head">
+                <div>
+                  <h1>节点</h1>
+                  <p>每个节点声明自己的能力集。模板要求的能力不在节点上，调度阶段就会排除它，不会等到创建失败。</p>
+                </div>
+                <div class="uc-head__act"><button class="uc-btn uc-btn--pri" type="button">添加节点</button></div>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>节点</th><th>状态</th><th>运行时</th><th>能力</th><th>CPU</th><th>内存</th><th>实例</th><th>心跳</th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="uc-name"><b>uc-worker-01</b><small>192.168.23.249</small></span></td><td><span class="uc-st uc-st--ok">在线</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td><span class="uc-chip">logs</span> <span class="uc-chip">terminal</span> <span class="uc-chip">pause</span></td><td class="num">4.9 / 8</td><td class="num">22.7 / 32 G</td><td class="num">14 / 45</td><td class="num dim">2s 前</td></tr>
+                    <tr><td><span class="uc-name"><b>uc-worker-02</b><small>192.168.23.250</small></span></td><td><span class="uc-st uc-st--ok">在线</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td><span class="uc-chip">logs</span> <span class="uc-chip">terminal</span> <span class="uc-chip">pause</span></td><td class="num">3.5 / 8</td><td class="num">17.6 / 32 G</td><td class="num">11 / 45</td><td class="num dim">1s 前</td></tr>
+                    <tr><td><span class="uc-name"><b>pve-node-01</b><small>192.168.23.252</small></span></td><td><span class="uc-st uc-st--warn">负载偏高</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td><span class="uc-chip">snapshot</span> <span class="uc-chip">console</span></td><td class="num">25.9 / 32</td><td class="num">87 / 128 G</td><td class="num">13 / 24</td><td class="num dim">3s 前</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 接入 ─────────── -->
+            <section class="uc-body--pad" data-view="platforms">
+              <div class="uc-head">
+                <div>
+                  <h1>业务平台接入</h1>
+                  <p>每个平台一套凭证、一份模板白名单和一个配额。平台只能提交 template_id 与业务上下文。</p>
+                </div>
+                <div class="uc-head__act"><button class="uc-btn uc-btn--pri" type="button">接入平台</button></div>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>平台</th><th>状态</th><th>client_id</th><th>授权模板</th><th>并发配额</th><th>回调</th><th>近 24h 调用</th></tr></thead>
+                  <tbody>
+                    <tr><td><span class="uc-name"><b>teachos</b><small>教学资源平台</small></span></td><td><span class="uc-st uc-st--ok">启用</span></td><td class="num dim">client_teachos_01</td><td class="num">12</td><td class="num">120</td><td><span class="uc-st uc-st--ok uc-st--plain">正常</span></td><td class="num">1 842</td></tr>
+                    <tr><td><span class="uc-name"><b>embodied-sim</b><small>具身智能仿真平台</small></span></td><td><span class="uc-st uc-st--ok">启用</span></td><td class="num dim">client_sim_01</td><td class="num">6</td><td class="num">40</td><td><span class="uc-st uc-st--ok uc-st--plain">正常</span></td><td class="num">610</td></tr>
+                    <tr><td><span class="uc-name"><b>adp</b><small>智能体开发平台</small></span></td><td><span class="uc-st uc-st--ok">启用</span></td><td class="num dim">client_adp_01</td><td class="num">2</td><td class="num">20</td><td><span class="uc-st uc-st--warn uc-st--plain">重试中</span></td><td class="num">97</td></tr>
+                    <tr><td><span class="uc-name"><b>iap</b><small>自主智能体平台</small></span></td><td><span class="uc-st">未接入</span></td><td class="num dim">—</td><td class="num">0</td><td class="num">—</td><td class="dim">—</td><td class="num">0</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 审计 ─────────── -->
+            <section class="uc-body--pad" data-view="audit">
+              <div class="uc-head">
+                <div>
+                  <h1>审计</h1>
+                  <p>只追加，不提供删除。每条都带 request_id，能和业务平台的调用记录对上。</p>
+                </div>
+              </div>
+              <div class="uc-panel">
+                <table class="uc-table">
+                  <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>结果</th><th>request_id</th></tr></thead>
+                  <tbody>
+                    <tr><td class="num dim">12:04:11</td><td>system</td><td>instance.ready</td><td class="num">uc-i-0431</td><td><span class="uc-st uc-st--ok uc-st--plain">成功</span></td><td class="num dim">req_8f31c2</td></tr>
+                    <tr><td class="num dim">11:41:52</td><td>ronin</td><td>template.publish</td><td class="num">tpl-ros2-jazzy v1.4.0</td><td><span class="uc-st uc-st--ok uc-st--plain">成功</span></td><td class="num dim">req_8f2a90</td></tr>
+                    <tr><td class="num dim">11:39:20</td><td>ronin</td><td>image.digest.pin</td><td class="num">sha256:cc58b4…</td><td><span class="uc-st uc-st--ok uc-st--plain">成功</span></td><td class="num dim">req_8f2a71</td></tr>
+                    <tr><td class="num dim">11:12:03</td><td>client_adp_01</td><td>template.use</td><td class="num">tpl-python-basic</td><td><span class="uc-st uc-st--bad uc-st--plain">拒绝 · UC-4031</span></td><td class="num dim">req_8f2844</td></tr>
+                    <tr><td class="num dim">10:58:31</td><td>system</td><td>node.degraded</td><td class="num">pve-node-01</td><td><span class="uc-st uc-st--warn uc-st--plain">告警</span></td><td class="num dim">req_8f2790</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- ─────────── 实例详情 ─────────── -->
+            <section data-view="instance" id="v-instance">
+              <div class="uc-split__hd">
+                <button class="uc-btn uc-btn--ghost" data-go="instances" type="button">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9.5 3.5 5 8l4.5 4.5"/></svg>
+                  返回
+                </button>
+                <h2 id="inst-title">uc-i-0431 · ros2-lab-01</h2>
+                <span class="uc-st uc-st--ok">运行中</span>
+                <span class="uc-chip uc-chip--rt">docker</span>
+                <span class="uc-spacer"></span>
+                <button class="uc-btn uc-btn--sm" type="button">重启</button>
+                <button class="uc-btn uc-btn--sm" type="button">停止</button>
+                <button class="uc-btn uc-btn--sm uc-btn--danger" data-del="uc-i-0431" type="button">删除</button>
+              </div>
+              <div class="uc-tabs" data-dtabs>
+                <button class="uc-tab is-on" data-dtab="overview" type="button">概览</button>
+                <button class="uc-tab" data-dtab="console" type="button">控制台</button>
+                <button class="uc-tab" data-dtab="logs" type="button">日志</button>
+                <button class="uc-tab" data-dtab="metrics" type="button">监控</button>
+              </div>
+
+              <div data-dpane="overview">
+                <div class="uc-2col" style="padding:13px">
+                  <div class="uc-panel">
+                    <div class="uc-panel__hd"><h2>配置</h2></div>
+                    <dl class="uc-dl">
+                      <dt>实例号</dt><dd>uc-i-0431</dd>
+                      <dt>运行时</dt><dd>docker</dd>
+                      <dt>镜像</dt><dd>harbor/ros-environments/ros2-jazzy:1.4.0<br>@sha256:cc58b463f0e3…</dd>
+                      <dt>规格</dt><dd>4 核 / 8192 MB（request 2C/3G）</dd>
+                      <dt>节点</dt><dd>uc-worker-01</dd>
+                      <dt>归属会话</dt><dd>S20261210-0014</dd>
+                      <dt>工作区</dt><dd>ws_20261210_0014 · 已挂载 20 G</dd>
+                      <dt>访问</dt><dd>终端 · 一次性票据 60s</dd>
+                    </dl>
+                  </div>
+                  <div class="uc-panel">
+                    <div class="uc-panel__hd"><h2>这个会话里的实例</h2></div>
+                    <ul class="uc-list">
+                      <li><time>主</time><span><b>uc-i-0431 · ros2-lab-01</b><small>运行中 · 4C / 8G</small></span></li>
+                      <li><time>辅</time><span><b>uc-i-0432 · ros2-viz</b><small>运行中 · 2C / 4G</small></span></li>
+                    </ul>
+                    <div class="uc-panel__hd" style="border-top:1px solid var(--uc-line-soft);border-bottom:0"><h2>最近动作</h2></div>
+                    <ul class="uc-list">
+                      <li><time>12:04</time><span>创建完成 · 38s</span></li>
+                      <li><time>12:03</time><span>镜像已在节点，跳过拉取</span></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div data-dpane="console" hidden style="flex:1;min-height:0;padding:0 13px 13px">
+                <div class="uc-term" style="height:100%;border-radius:10px">
+                  <div class="uc-term__hd">
+                    <b>uc-i-0431</b><span>·</span><span>/bin/bash</span><span>·</span><span>uc-worker-01</span>
+                    <span class="uc-spacer"></span>
+                    <span>票据 58s</span>
+                  </div>
+                  <div class="uc-term__tabs">
+                    <span class="uc-term__tab is-on">bash</span>
+                    <span class="uc-term__tab">ros2 cli</span>
+                  </div>
+                  <div class="uc-term__body">
+                    <p><span class="uc-term__cwd">root@uc-i-0431:~#</span> <span class="uc-term__sig">$</span> ros2 topic list</p>
+                    <p><span class="uc-term__dim">/parameter_events</span></p>
+                    <p><span class="uc-term__dim">/rosout</span></p>
+                    <p><span class="uc-term__dim">/turtle1/cmd_vel</span></p>
+                    <p><span class="uc-term__dim">/turtle1/pose</span></p>
+                    <p><span class="uc-term__cwd">root@uc-i-0431:~#</span> <span class="uc-term__sig">$</span> <span class="uc-term__cursor" aria-hidden="true"></span></p>
+                  </div>
+                </div>
+              </div>
+
+              <div data-dpane="logs" hidden style="padding:0 0 13px">
+                <div class="uc-log">
+                  <div class="uc-log__row"><time>12:04:09</time><b>INFO</b><span>container ready, healthcheck passed (took 38.2s)</span></div>
+                  <div class="uc-log__row"><time>12:04:07</time><b>INFO</b><span>workspace mounted at /workspace (20G, ext4)</span></div>
+                  <div class="uc-log__row"><time>12:04:02</time><b>INFO</b><span>network uc-net-0014 attached, ip 172.30.14.7</span></div>
+                  <div class="uc-log__row"><time>12:03:31</time><b>INFO</b><span>image ros2-jazzy@sha256:cc58b4… already present on node, skip pull</span></div>
+                  <div class="uc-log__row"><time>12:03:26</time><b>WARN</b><span>request 2C/3G, limit 4C/8G — scheduler booked by request</span></div>
+                  <div class="uc-log__row"><time>12:03:25</time><b>INFO</b><span>provisioning task T20261210-0031 started</span></div>
+                </div>
+              </div>
+
+              <div data-dpane="metrics" hidden>
+                <div class="uc-metrics">
+                  <div class="uc-metric">
+                    <div class="uc-metric__k">CPU（近 30 分钟）</div>
+                    <div class="uc-metric__v">1.7 / 4 核</div>
+                    <div class="uc-spark" aria-hidden="true">
+                      <i style="height:26%"></i><i style="height:34%"></i><i style="height:41%"></i><i style="height:38%"></i><i class="is-hi" style="height:52%"></i><i style="height:47%"></i><i style="height:56%"></i><i class="is-hi" style="height:63%"></i><i style="height:44%"></i><i style="height:39%"></i><i style="height:42%"></i><i style="height:36%"></i>
+                    </div>
+                  </div>
+                  <div class="uc-metric">
+                    <div class="uc-metric__k">内存（近 30 分钟）</div>
+                    <div class="uc-metric__v">5.2 / 8 GB</div>
+                    <div class="uc-spark" aria-hidden="true">
+                      <i style="height:52%"></i><i style="height:55%"></i><i style="height:59%"></i><i style="height:61%"></i><i style="height:60%"></i><i class="is-hi" style="height:66%"></i><i style="height:64%"></i><i style="height:65%"></i><i style="height:63%"></i><i style="height:65%"></i><i style="height:64%"></i><i style="height:65%"></i>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ─────────── 新建向导 ─────────── -->
+            <section class="uc-body--pad" data-view="wizard">
+              <div class="uc-head">
+                <div>
+                  <h1>新建实例</h1>
+                  <p>三步：选模板、定规模、确认。批量建时按并发上限分批下发，不一次性压到节点上。</p>
+                </div>
+              </div>
+              <div class="uc-wizard">
+                <ol class="uc-steps" data-steps>
+                  <li class="is-on"><i>1</i>选择模板</li>
+                  <li><i>2</i>规模与数量</li>
+                  <li><i>3</i>确认</li>
+                </ol>
+                <div>
+                  <div class="uc-panel" style="padding:16px">
+                    <div class="uc-field">
+                      <label for="w-tpl">环境模板</label>
+                      <select id="w-tpl">
+                        <option>tpl-ros2-jazzy · 1.4.0 · docker</option>
+                        <option>tpl-ubuntu-desktop · 1.1.0 · docker</option>
+                        <option>tpl-win11-plc · 1.2.0 · proxmox</option>
+                      </select>
+                    </div>
+                    <div class="uc-field">
+                      <label for="w-mode">创建方式</label>
+                      <div class="uc-radio-row" id="w-mode">
+                        <span class="is-on">单个</span><span>批量（按学生名单）</span>
+                      </div>
+                    </div>
+                    <div class="uc-field uc-field--row">
+                      <div class="uc-field"><label for="w-cpu">CPU 上限</label><input id="w-cpu" value="4 核"></div>
+                      <div class="uc-field"><label for="w-mem">内存上限</label><input id="w-mem" value="8192 MB"></div>
+                    </div>
+                    <div class="uc-field">
+                      <label for="w-sess">归属会话</label>
+                      <select id="w-sess">
+                        <option>S20261210-0014 · teachos · student_0192</option>
+                        <option>新建会话（由平台发起）</option>
+                      </select>
+                    </div>
+                    <div class="uc-field">
+                      <label for="w-ws">工作区</label>
+                      <select id="w-ws">
+                        <option>沿用 ws_20261210_0014（保留 7 天）</option>
+                        <option>新建工作区 20 GB</option>
+                        <option>不挂载</option>
+                      </select>
+                    </div>
+                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                      <button class="uc-btn" data-go="instances" type="button">取消</button>
+                      <button class="uc-btn uc-btn--pri" data-wnext type="button">下一步</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- 删除确认：要求输入实例名 -->
+      <div class="uc-modal" id="del-modal" hidden>
+        <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="del-h">
+          <h3 id="del-h">删除实例</h3>
+          <p>这个操作不可撤销。实例会先解挂工作区，再删除；工作区数据保留。</p>
+          <ul>
+            <li>将中断 1 个会话中的 1 个实例</li>
+            <li>工作区 <code>ws_20261210_0014</code> 保留，不随实例删除</li>
+            <li>操作会写入审计，包含 request_id</li>
+          </ul>
+          <label for="del-in" style="font-size:12px;color:var(--p-muted)">输入 <code id="del-name"></code> 以确认</label>
+          <input id="del-in" autocomplete="off" spellcheck="false" style="margin-top:6px">
+          <div class="uc-dialog__act">
+            <button class="uc-btn" data-del-cancel type="button">取消</button>
+            <button class="uc-btn uc-btn--danger" id="del-ok" disabled type="button">删除实例</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var app = document.getElementById('app');
+  var crumb = document.getElementById('crumb');
+  var names = { overview:'总览', instances:'实例', sessions:'会话', templates:'环境模板', images:'镜像', nodes:'节点', platforms:'业务平台接入', audit:'审计', instance:'实例详情', wizard:'新建实例' };
+
+  function show(view) {
+    app.querySelectorAll('[data-view]').forEach(function (s) { s.classList.toggle('is-on', s.dataset.view === view); });
+    app.querySelectorAll('.uc-nav').forEach(function (b) { b.classList.toggle('is-on', b.dataset.go === view); });
+    crumb.textContent = names[view] || view;
+    var body = app.querySelector('.uc-body');
+    if (body) body.scrollTop = 0;
+  }
+
+  app.addEventListener('click', function (e) {
+    var go = e.target.closest('[data-go]');
+    if (go) { show(go.dataset.go); return; }
+
+    var row = e.target.closest('[data-open]');
+    if (row && !e.target.closest('button')) {
+      var id = row.dataset.open;
+      document.getElementById('inst-title').textContent = id + ' · ' + (row.querySelector('.uc-name small') ? row.querySelector('.uc-name small').textContent : '实例');
+      show('instance');
+      return;
+    }
+
+    var tab = e.target.closest('[data-tab]');
+    if (tab) {
+      tab.parentElement.querySelectorAll('button').forEach(function (b) { b.classList.toggle('is-on', b === tab); });
+      app.querySelectorAll('[data-pane]').forEach(function (p) { p.hidden = p.dataset.pane !== tab.dataset.tab; });
+      return;
+    }
+
+    var st = e.target.closest('[data-st]');
+    if (st) {
+      st.parentElement.querySelectorAll('button').forEach(function (b) { b.classList.toggle('is-on', b === st); });
+      var want = st.dataset.st;
+      app.querySelectorAll('[data-pane] tr[data-st]').forEach(function (tr) {
+        tr.style.display = (want === 'all' || tr.dataset.st === want) ? '' : 'none';
+      });
+      return;
+    }
+
+    var dtab = e.target.closest('[data-dtab]');
+    if (dtab) {
+      dtab.parentElement.querySelectorAll('.uc-tab').forEach(function (b) { b.classList.toggle('is-on', b === dtab); });
+      app.querySelectorAll('[data-dpane]').forEach(function (p) { p.hidden = p.dataset.dpane !== dtab.dataset.dtab; });
+      return;
+    }
+
+    var del = e.target.closest('[data-del]');
+    if (del) {
+      var name = del.dataset.del;
+      document.getElementById('del-name').textContent = name;
+      var input = document.getElementById('del-in');
+      input.value = '';
+      document.getElementById('del-ok').disabled = true;
+      document.getElementById('del-modal').hidden = false;
+      input.dataset.expect = name;
+      input.focus();
+      return;
+    }
+    if (e.target.closest('[data-del-cancel]')) { document.getElementById('del-modal').hidden = true; return; }
+    if (e.target.closest('[data-wnext]')) {
+      var steps = app.querySelectorAll('[data-steps] li');
+      var i = Array.prototype.findIndex.call(steps, function (l) { return l.classList.contains('is-on'); });
+      if (i > -1 && i < steps.length - 1) {
+        steps[i].classList.remove('is-on'); steps[i].classList.add('is-done');
+        steps[i + 1].classList.add('is-on');
+      }
+    }
+  });
+
+  document.getElementById('del-in').addEventListener('input', function () {
+    document.getElementById('del-ok').disabled = this.value !== this.dataset.expect;
+  });
+  document.getElementById('del-ok').addEventListener('click', function () {
+    document.getElementById('del-modal').hidden = true;
+    show('instances');
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') document.getElementById('del-modal').hidden = true;
+  });
+})();
+</script>
+</body>
+</html>

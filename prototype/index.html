@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="arrow" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UniCore：容器与虚拟机的统一管理端</title>
+<meta name="description" content="一个只给管理员用的管理端：节点、镜像、环境模板、实例与会话收敛到一处，Docker 与真实虚拟机共用一套调度。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="UniCore：容器与虚拟机的统一管理端">
+<meta property="og:description" content="节点、镜像、环境模板、实例与会话收敛到一处，Docker 与真实虚拟机共用一套调度。">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<meta name="theme-color" content="#ffffff">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<link rel="stylesheet" href="console.css">
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f4f4f4; --p-ink: #111111; --p-muted: #5c5c5c;
+  --p-accent: #1a4be0; --p-accent-ink: #ffffff; --p-action: #1a4be0; --p-action-ink: #ffffff;
+  --p-inv-bg: #111111; --p-inv-surface: #1e1e1e; --p-inv-ink: #ffffff; --p-inv-muted: #9a9a9a;
+  --p-inv-accent: #ffffff; --p-inv-accent-ink: #111111; --p-inv-action: #ffffff; --p-inv-action-ink: #111111;
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-text: "Outfit", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 400; --display-tracking: -0.03em; --display-tracking-xl: -0.04em;
+}
+
+.hero-win {
+  height: 100%; min-height: 0; overflow: hidden; background: var(--p-bg);
+  border: 1px solid rgba(17,17,17,.14); border-radius: var(--r-lg);
+  box-shadow: 0 1px 2px rgba(17,17,17,.05), 0 18px 44px rgba(17,17,17,.09);
+}
+.hero-win.uc .uc-shell { height: 100%; border: 0; border-radius: 0; grid-template-columns: 172px minmax(0,1fr); }
+.hero-win .uc-nav { height: 28px; font-size: 11.5px; }
+.hero-win .uc-rail__group { padding: 8px 8px 3px; font-size: 10px; }
+.hero-win .uc-rail__brand { font-size: 12.5px; height: 30px; }
+.hero-win .uc-fleet { margin: 9px 11px 0; padding: 6px 9px; font-size: 11px; }
+.hero-win .uc-fleet > span { padding: 0 8px; }
+.hero-win .uc-fleet b { font-size: 13px; }
+.hero-win .uc-table th { height: 28px; font-size: 10.5px; }
+.hero-win .uc-table td { height: 32px; font-size: 11.5px; }
+.hero-win .uc-name small { font-size: 9.5px; }
+.hero-win .uc-st { height: 18px; font-size: 10.5px; padding: 0 6px; }
+.hero-win .uc-term__body { padding: 8px 11px; }
+.hero-win .uc-body { display: flex; flex-direction: column; }
+.hero-win .uc-body > .uc-term { flex: 1 1 auto; }
+
+.app.ui {
+  display: grid; grid-template-columns: minmax(0,5fr) minmax(0,7fr);
+  height: 512px; margin-top: var(--s-6); overflow: hidden;
+  background: #fff; border: 1px solid rgba(17,17,17,.14); border-radius: var(--r-lg);
+  box-shadow: 0 1px 2px rgba(17,17,17,.05), 0 18px 44px rgba(17,17,17,.08);
+}
+.app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.app > .app__pane + .app__pane { border-left: 1px solid rgba(17,17,17,.12); }
+.app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 44px; background: linear-gradient(transparent, #fff); pointer-events: none; }
+.app .uc-table th, .app .uc-table td { padding: 0 10px; height: 34px; font-size: 12px; }
+.app .uc-table th { height: 28px; font-size: 10.5px; }
+
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.duo-card { padding: 14px; border: 1px solid rgba(17,17,17,.14); border-radius: var(--r-md); }
+.duo-card h3 { margin: 0 0 2px; font-size: 15px; font-weight: 500; }
+.duo-card > p { margin: 0 0 10px; font-size: 12.5px; color: var(--p-muted); font-family: var(--font-mono); }
+.duo-cap { display: grid; gap: 5px; font-family: var(--font-mono); font-size: 11.5px; }
+.duo-cap span { display: flex; align-items: center; gap: 6px; color: var(--p-ink); }
+.duo-cap i { display: grid; place-items: center; width: 13px; height: 13px; font-style: normal; font-size: 9px; border-radius: 3px; border: 1px solid rgba(17,17,17,.16); }
+.duo-cap i.y { color: #fff; background: var(--p-accent); border-color: var(--p-accent); }
+.duo-cap i.n { color: #5c5c5c; }
+
+.nodecards { display: grid; gap: 8px; margin-top: 12px; }
+.nodecard { display: grid; grid-template-columns: 148px minmax(0,1fr) 84px; align-items: center; gap: 14px; padding: 10px 12px; border: 1px solid rgba(17,17,17,.12); border-radius: var(--r-md); }
+.nodecard__id b { display: block; font-size: 13px; font-weight: 500; }
+.nodecard__id small { display: block; margin-top: 2px; font-family: var(--font-mono); font-size: 10.5px; color: var(--p-muted); }
+.nodecard .uc-meters { padding: 0; }
+.nodecard__st { font-size: 11px; text-align: right; }
+
+.obj { display: grid; gap: 0; }
+.obj-row { display: grid; grid-template-columns: 128px 96px minmax(0,1fr); gap: 14px; align-items: baseline; padding: 13px 0; border-bottom: 1px solid rgba(17,17,17,.12); }
+.obj-row:first-child { border-top: 1px solid rgba(17,17,17,.12); }
+.obj-row b { font-size: 15.5px; font-weight: 500; }
+.obj-row code { font-family: var(--font-mono); font-size: 11px; color: var(--p-muted); }
+.obj-row p { margin: 0; font-size: 14px; }
+.obj-row p span { color: var(--p-muted); }
+
+.rules { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.rules li { font-size: 13px; color: var(--p-muted); line-height: 1.5; }
+
+.rules code { font-family: var(--font-mono); font-size: 11.5px; color: var(--p-ink); }
+.uc-pane-h { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: 0; }
+.uc-panel__hd h3 { margin: 0; font-size: 13px; font-weight: 500; }
+.tree { padding: 13px; border: 1px solid rgba(17,17,17,.14); border-radius: var(--r-md); background: #fff; }
+.tree__hd { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; font-family: var(--font-mono); font-size: 10.5px; color: var(--p-muted); }
+.tree__hd b { font-family: var(--font-text); font-size: 12px; font-weight: 500; color: var(--p-ink); }
+.tree__node { display: grid; grid-template-columns: 16px minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 6px 0 6px 0; font-size: 12px; }
+.tree__node--child { padding-left: 20px; }
+.tree__node--leaf { padding-left: 40px; }
+.tree__dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--p-accent); }
+.tree__dot--fill { background: var(--p-accent); }
+.tree__node b { font-weight: 500; }
+.tree__node code { font-family: var(--font-mono); font-size: 10.5px; color: var(--p-muted); }
+.tree__tag { font-family: var(--font-mono); font-size: 9.5px; color: var(--p-muted); padding: 1px 5px; border: 1px solid rgba(17,17,17,.1); border-radius: 4px; }
+
+.mini { display: grid; grid-template-columns: minmax(0,1fr) 30px minmax(0,1.15fr) 30px minmax(0,1fr); align-items: stretch; }
+.mini__col { padding: 12px; border: 1px solid rgba(17,17,17,.14); border-radius: var(--r-md); }
+.mini__col h3 { margin: 0 0 8px; font-size: 12.5px; font-weight: 500; }
+.mini__col h3 small { display: block; font-family: var(--font-mono); font-size: 9.5px; font-weight: 400; color: var(--p-muted); margin-top: 2px; }
+.mini__col--core { border-color: rgba(26,75,224,.4); background: rgba(26,75,224,.045); }
+.mini__row { display: grid; gap: 4px; }
+.mini__row b { display: block; padding: 4px 7px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 400; background: var(--p-surface); border: 1px solid rgba(17,17,17,.07); border-radius: 5px; }
+.mini__row b.ac { color: var(--p-accent); background: rgba(26,75,224,.07); border-color: rgba(26,75,224,.28); }
+.mini__ar { display: grid; place-items: center; color: rgba(17,17,17,.3); }
+
+.cmp { display: grid; grid-template-columns: repeat(12, minmax(0,1fr)); column-gap: 24px; }
+.cmp > div:nth-child(3n+1) { grid-column: 1 / span 6; }
+.cmp > div:nth-child(3n+2) { grid-column: 7 / span 2; }
+.cmp > div:nth-child(3n) { grid-column: 9 / span 4; }
+.cmp > div { padding: 9px 10px; border-bottom: 1px solid rgba(17,17,17,.1); font-size: 13.5px; }
+.cmp > div:nth-child(3n+1) { padding-left: 0; }
+.cmp__h { font-size: 12px !important; font-weight: 500; color: var(--p-muted); }
+.cmp__h.ac { color: var(--p-accent); }
+.cmp__n { color: var(--p-muted); }
+
+@media (max-width: 1023px) {
+  /* 平板：收紧内边距让它落在单屏内，不强行两屏 */
+  .app.ui { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); height: 760px; }
+  .app > .app__pane--list { max-height: 250px; }
+  .app .uc-pane-sub { display: none; }
+  .app .uc-term, .app__pane--open > div:last-child { display: none; }
+  .hero-win .uc-table th:nth-child(3), .hero-win .uc-table td:nth-child(3) { display: none; }
+  .cmp > div { padding-top: 7px; padding-bottom: 7px; }
+  .mini__col { padding: 10px; }
+  .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid rgba(17,17,17,.12); }
+  .app .uc-rail { display: none; }
+  .duo { grid-template-columns: 1fr; }
+  .mini { grid-template-columns: 1fr; }
+  .mini__ar { height: 24px; }
+  .mini__ar svg { transform: rotate(90deg); }
+  .cmp { grid-template-columns: minmax(0,1fr) 88px minmax(0,1fr); column-gap: 0; }
+  .cmp > div:nth-child(3n+1) { grid-column: 1; }
+  .cmp > div:nth-child(3n+2) { grid-column: 2; }
+  .cmp > div:nth-child(3n) { grid-column: 3; }
+  .obj-row { grid-template-columns: 1fr; gap: 3px; padding: 11px 0; }
+  .nodecard { grid-template-columns: 1fr; gap: 8px; }
+  .nodecard__st { text-align: left; }
+}
+@media (max-width: 639px) {
+  #console, #runtime, #objects, #system { --hm: 2; }
+  .hero-win .uc-rail { display: none; }
+  .hero-win.uc .uc-shell { grid-template-columns: minmax(0,1fr); }
+  .hero-win .uc-term { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="nav nav-mega">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">跳到正文</a>
+    <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>UniCore</a>
+    <nav class="nav__links" aria-label="主导航">
+      <div class="nav__item">
+        <a class="nav__link" href="#console">控制台
+          <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">七个模块</p>
+              <a href="#console">实例与会话<span>容器与虚拟机分列表</span></a>
+              <a href="#console">环境模板<span>发布后固定 digest</span></a>
+              <a href="#runtime">节点与能力<span>声明了的才调度</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">两份图纸</p>
+              <a href="console.html">控制台原型<span>可点的静态原型</span></a>
+              <a href="architecture.html">架构与流程<span>六张图</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#runtime">运行时</a></div>
+      <div class="nav__item"><a class="nav__link" href="#objects">对象</a></div>
+      <div class="nav__item"><a class="nav__link" href="#system">边界</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__link" href="architecture.html">架构</a>
+      <a class="btn btn--primary" href="console.html">打开控制台原型</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="菜单">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- ══════════ HERO ══════════ -->
+  <section class="hero hero--split" data-enter aria-labelledby="hero-h" style="--h:1;--hm:1">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="hero__text span-5">
+        <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>7 个模块 · 单管理端 · 只有管理员登录</p>
+        <h1 id="hero-h">Docker 与虚拟机，<br>一个管理端</h1>
+        <p class="hero__lead">三台节点、47 个实例、12 个会话，在一个页面里。业务平台只提交模板和会话，既碰不到 Docker Socket，也碰不到虚拟机 ID。</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href="console.html">打开控制台原型<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          <a class="btn btn--secondary" href="#console">看它怎么用</a>
+        </div>
+      </div>
+
+      <div class="hero__media span-6 start-7">
+        <div class="hero-win uc" role="img" aria-label="UniCore 控制台：左侧模块导航，右侧实例列表与状态">
+          <div class="uc-shell">
+            <aside class="uc-rail">
+              <div class="uc-rail__brand"><span class="uc-rail__mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11V7l3-2 3 2v4M8 11V5l3-2 3 2v6"/></svg></span>UniCore</div>
+              <p class="uc-rail__group">工作台</p>
+              <button class="uc-nav is-on" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg><span>总览</span></button>
+              <p class="uc-rail__group">运行</p>
+              <button class="uc-nav" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/></svg><span>实例</span><em>47</em></button>
+              <button class="uc-nav" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/></svg><span>会话</span><em>12</em></button>
+              <p class="uc-rail__group">环境</p>
+              <button class="uc-nav" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/></svg><span>环境模板</span><em>18</em></button>
+              <button class="uc-nav" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 10.5 6 7l3.2 3.2"/></svg><span>镜像</span><em>9</em></button>
+              <p class="uc-rail__group">基础设施</p>
+              <button class="uc-nav" type="button" tabindex="-1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="4" rx="1"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/></svg><span>节点</span><em>3</em></button>
+              <div class="uc-rail__foot"><b>管理员 · ronin</b>单管理端</div>
+            </aside>
+            <div class="uc-main">
+              <div class="uc-bar">
+                <span class="uc-bar__crumb"><i>UniCore</i><i>/</i><b>实例</b></span>
+                <span class="uc-spacer"></span>
+                <span class="uc-search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/></svg><span>搜索</span><span class="uc-kbd">/</span></span>
+              </div>
+              <div class="uc-fleet">
+                <span><b>3</b><i>节点</i></span><span><b>47</b><i>实例</i></span><span><b>12</b><i>会话</i></span><span><b>2</b><i>排队</i></span>
+              </div>
+              <div class="uc-body" style="padding:9px 11px">
+                <div class="uc-panel">
+                  <table class="uc-table">
+                    <thead><tr><th>实例</th><th>状态</th><th>会话</th><th>规格</th></tr></thead>
+                    <tbody>
+                      <tr><td><span class="uc-name"><b>uc-i-0431</b><small>ros2-lab-01</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td><td class="num dim">S…0014</td><td class="num">4C/8G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-i-0430</b><small>rag-vector-db</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td><td class="num dim">S…0011</td><td class="num">2C/4G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-v-0112</b><small>plc-training-04</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td><td class="num dim">S…0013</td><td class="num">4C/8G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-i-0428</b><small>gazebo-sim-03</small></span></td><td><span class="uc-st uc-st--bad">异常</span></td><td class="num dim">S…0009</td><td class="num">4C/8G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-v-0109</b><small>win11-plc-05</small></span></td><td><span class="uc-st uc-st--warn">创建中</span></td><td class="num dim">S…0013</td><td class="num">4C/8G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-i-0426</b><small>python-lab-07</small></span></td><td><span class="uc-st">已停止</span></td><td class="num dim">S…0004</td><td class="num">1C/2G</td></tr>
+                      <tr><td><span class="uc-name"><b>uc-i-0425</b><small>agent-sandbox</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td><td class="num dim">S…0002</td><td class="num">1C/2G</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="uc-term" style="margin-top:9px;border-radius:7px">
+                  <div class="uc-term__hd"><b>uc-i-0431</b><span>/bin/bash</span><span class="uc-spacer"></span><span>票据 58s</span></div>
+                  <div class="uc-term__body">
+                    <p><span class="uc-term__cwd">root@uc-i-0431:~#</span> <span class="uc-term__sig">$</span> colcon build</p>
+                    <p><span class="uc-term__dim">Finished ros2_lab in 12.4s</span></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <!-- ══════════ 01 控制台 ══════════ -->
+  <section class="section" id="console" aria-labelledby="console-h" style="--h:1">
+    <div class="wrap">
+      <div class="grid" style="align-items:end">
+        <div class="span-5"><h2 id="console-h">一个控制台，<span class="muted">七个模块。</span></h2></div>
+        <div class="span-6 start-7"><p class="t-body muted">总览、实例、会话、模板、镜像、节点、接入与审计。容器和虚拟机分两个列表——生命周期动词不同，混在一张表里会让状态与操作失真；但状态词表共用一套。</p></div>
+      </div>
+      <div class="app ui" role="img" aria-label="UniCore 控制台：左侧按会话分组的实例列表，右侧是选中实例的配置、同会话实例与终端">
+        <div class="app__pane app__pane--list uc">
+          <div class="uc-split__hd"><h3 class="uc-pane-h">实例 · 按会话</h3><span class="uc-spacer"></span><span class="uc-chip">容器 34</span></div>
+          <div class="uc-grouprow">S20261210-0014 · teachos · student_0192</div>
+          <table class="uc-table"><tbody>
+            <tr><td><span class="uc-name"><b>uc-i-0431</b><small>ros2-lab-01</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td></tr>
+            <tr><td><span class="uc-name"><b>uc-i-0432</b><small>ros2-viz</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td></tr>
+          </tbody></table>
+          <div class="uc-grouprow">S20261210-0011 · teachos · student_0177</div>
+          <table class="uc-table"><tbody>
+            <tr><td><span class="uc-name"><b>uc-i-0430</b><small>rag-vector-db</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td></tr>
+            <tr><td><span class="uc-name"><b>uc-i-0429</b><small>rag-notebook</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td></tr>
+            <tr><td><span class="uc-name"><b>uc-i-0427</b><small>rag-embed</small></span></td><td><span class="uc-st">已停止</span></td></tr>
+          </tbody></table>          <div class="uc-grouprow">S20261210-0013 · embodied-sim · u_8842</div>
+          <table class="uc-table"><tbody>
+            <tr><td><span class="uc-name"><b>uc-v-0112</b><small>plc-training-04</small></span></td><td><span class="uc-st uc-st--ok">运行中</span></td></tr>
+            <tr><td><span class="uc-name"><b>uc-v-0109</b><small>win11-plc-05</small></span></td><td><span class="uc-st uc-st--warn">创建中</span></td></tr>
+          </tbody></table>
+
+        </div>
+        <div class="app__pane app__pane--open uc">
+          <div class="uc-split__hd"><h3 class="uc-pane-h">uc-i-0431 · ros2-lab-01</h3><span class="uc-st uc-st--ok">运行中</span><span class="uc-spacer"></span><span class="uc-chip uc-chip--rt">docker</span></div>
+          <div class="uc-tabs"><span class="uc-tab is-on">概览</span><span class="uc-tab">控制台</span><span class="uc-tab">日志</span><span class="uc-tab">监控</span></div>
+          <div class="uc-2col" style="padding:11px;align-items:start">
+            <div class="uc-panel">
+              <dl class="uc-dl" style="padding:10px">
+                <dt>镜像</dt><dd>ros2-jazzy:1.4.0<br>@sha256:cc58b4…</dd>
+                <dt>规格</dt><dd>4C / 8192 MB</dd>
+                <dt>节点</dt><dd>uc-worker-01</dd>
+                <dt>工作区</dt><dd>ws_0014 · 20 G</dd>
+                <dt>访问</dt><dd>终端 · 票据 60s</dd>
+              </dl>
+            </div>
+            <div class="uc-panel">
+              <div class="uc-panel__hd"><h3 class="uc-pane-h">同会话实例</h3></div>
+              <ul class="uc-list" style="font-size:12px">
+                <li style="grid-template-columns:32px minmax(0,1fr)"><time>主</time><span><b>uc-i-0431</b><small>4C / 8G · 运行中</small></span></li>
+                <li style="grid-template-columns:32px minmax(0,1fr)"><time>辅</time><span><b>uc-i-0432</b><small>2C / 4G · 运行中</small></span></li>
+              </ul>
+            </div>
+          </div>
+          <div style="padding:0 11px">
+            <div class="uc-term" style="border-radius:7px">
+              <div class="uc-term__hd"><b>终端</b><span>uc-i-0431</span><span class="uc-spacer"></span><span>票据 58s</span></div>
+              <div class="uc-term__body">
+                <p><span class="uc-term__cwd">root@uc-i-0431:~#</span> <span class="uc-term__sig">$</span> ros2 topic list</p>
+                <p><span class="uc-term__dim">/turtle1/cmd_vel  /turtle1/pose  /rosout</span></p>
+                <p><span class="uc-term__cwd">root@uc-i-0431:~#</span> <span class="uc-term__sig">$</span> <span class="uc-term__cursor" aria-hidden="true"></span></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 02 运行时 ══════════ -->
+  <section class="section" id="runtime" aria-labelledby="runtime-h" style="--h:1">
+    <div class="wrap">
+      <div class="grid" style="align-items:end">
+        <div class="span-5"><h2 id="runtime-h">两种运行时，<span class="muted">一套对象。</span></h2></div>
+        <div class="span-6 start-7"><p class="t-body muted">容器跑轻量实训，虚拟机跑完整系统与组态软件。上层只认模板、会话和访问授权，不认容器 ID，也不认虚拟机 ID。没声明能力的功能，在请求校验阶段就返回错误。</p></div>
+      </div>
+
+      <div class="duo" style="margin-top:var(--s-6)" role="img" aria-label="Docker 与 Proxmox 两种运行时的能力对照">
+        <div class="duo-card">
+          <h3>Docker</h3>
+          <p>runtime_type = docker</p>
+          <div class="duo-cap">
+            <span><i class="y">✓</i> 启动 / 停止 / 重启 / 删除</span>
+            <span><i class="y">✓</i> 终端（exec PTY）· 日志</span>
+            <span><i class="y">✓</i> 指标 · 暂停</span>
+            <span><i class="n">✕</i> 快照</span>
+            <span><i class="n">✕</i> 图形控制台</span>
+          </div>
+        </div>
+        <div class="duo-card">
+          <h3>虚拟机</h3>
+          <p>runtime_type = proxmox</p>
+          <div class="duo-cap">
+            <span><i class="y">✓</i> 启动 / 停止 / 重启 / 删除</span>
+            <span><i class="y">✓</i> 快照（qcow2 / LVM-thin）</span>
+            <span><i class="y">✓</i> 图形控制台 · 指标</span>
+            <span><i class="n">✕</i> 终端（无 exec）</span>
+            <span><i class="n">✕</i> 暂停</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="nodecards" role="img" aria-label="三台节点：两台 Docker Worker 与一台 Proxmox 节点，显示 CPU 与内存水位">
+        <div class="nodecard">
+          <div class="nodecard__id"><b>uc-worker-01</b><small>docker · 8C / 32G · 14 实例</small></div>
+          <div class="uc-meters">
+            <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:62%"></i></span><span class="uc-meter__v">4.9 / 8</span></div>
+            <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:71%"></i></span><span class="uc-meter__v">22.7 / 32 G</span></div>
+          </div>
+          <div class="nodecard__st"><span class="uc-st uc-st--ok">在线</span></div>
+        </div>
+        <div class="nodecard">
+          <div class="nodecard__id"><b>uc-worker-02</b><small>docker · 8C / 32G · 11 实例</small></div>
+          <div class="uc-meters">
+            <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:44%"></i></span><span class="uc-meter__v">3.5 / 8</span></div>
+            <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:55%"></i></span><span class="uc-meter__v">17.6 / 32 G</span></div>
+          </div>
+          <div class="nodecard__st"><span class="uc-st uc-st--ok">在线</span></div>
+        </div>
+        <div class="nodecard">
+          <div class="nodecard__id"><b>pve-node-01</b><small>proxmox · 32C / 128G · 13 VM</small></div>
+          <div class="uc-meters">
+            <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i class="is-warn" style="--w:81%"></i></span><span class="uc-meter__v">25.9 / 32</span></div>
+            <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:68%"></i></span><span class="uc-meter__v">87 / 128 G</span></div>
+          </div>
+          <div class="nodecard__st"><span class="uc-st uc-st--warn">负载偏高</span></div>
+        </div>
+      </div>
+      <p class="t-small muted" style="margin-top:12px">同一份调度代码对两者都成立：过滤用声明的能力，打分用空闲比、负载与镜像本地性。<a class="link" href="architecture.html#s2">看适配层</a></p>
+    </div>
+  </section>
+
+  <!-- ══════════ 03 对象 ══════════ -->
+  <section class="section" id="objects" aria-labelledby="objects-h" style="--h:1">
+    <div class="wrap">
+      <div class="grid" style="align-items:end">
+        <div class="span-5"><h2 id="objects-h">三层对象，<span class="muted">三条生命周期。</span></h2></div>
+        <div class="span-6 start-7"><p class="t-body muted">一次实训是一个会话，会话下挂若干实例，实例挂一个工作区。释放实例不销毁数据，下次重建再挂回去。</p></div>
+      </div>
+      <div class="grid" style="margin-top:var(--s-6)">
+        <div class="span-6">
+          <div class="obj">
+            <div class="obj-row">
+              <b>会话</b><code>session_no</code>
+              <p>业务平台唯一要记住的标识。<span>绑定平台与业务用户，不暴露运行时信息。</span></p>
+            </div>
+            <div class="obj-row">
+              <b>实例</b><code>instance_no</code>
+              <p>真正跑着的容器或虚拟机。<span>挂了就重建，编号变，会话不变。</span></p>
+            </div>
+            <div class="obj-row">
+              <b>工作区</b><code>workspace_no</code>
+              <p>学生数据。<span>与实例解耦，删实例不删数据。</span></p>
+            </div>
+          </div>
+          <ul class="rules">
+            <li>实例号不能当会话号用，业务平台只保存 <code>session_no</code></li>
+            <li>删实例不级联删工作区，数据按保留期回收</li>
+            <li>已发布模板不可改，只能出新版本，且固定镜像 digest</li>
+            <li>一个实例只挂一个工作区；同一工作区同一时刻只能被一个实例挂载</li>
+          </ul>
+        </div>
+        <div class="span-6 start-7">
+          <div class="tree" role="img" aria-label="一次实训的对象树：一个会话下两个实例，共用同一个工作区">
+            <div class="tree__hd"><b>S20261210-0014</b>· teachos · student_0192</div>
+            <div class="tree__node"><span class="tree__dot tree__dot--fill"></span><b>uc-i-0431</b><code>4C / 8G</code></div>
+            <div class="tree__node tree__node--child"><span class="tree__dot"></span><span>ros2-lab-01</span><span class="tree__tag">运行中</span></div>
+            <div class="tree__node"><span class="tree__dot tree__dot--fill"></span><b>uc-i-0432</b><code>2C / 4G</code></div>
+            <div class="tree__node tree__node--child"><span class="tree__dot"></span><span>ros2-viz</span><span class="tree__tag">运行中</span></div>
+            <div class="tree__node tree__node--leaf"><span class="tree__dot tree__dot--fill"></span><b>ws_0014</b><code>20 G</code></div>
+            <div class="tree__node tree__node--leaf" style="padding-left:40px"><span class="tree__dot"></span><span>保留 7 天 · 不随实例删除</span><span class="tree__tag">共用</span></div>
+            <div class="tree__node"><span class="tree__dot"></span><b>S20261209-0033</b><code>已关闭</code></div>
+            <div class="tree__node tree__node--child"><span class="tree__dot"></span><span>实例已释放 · 工作区仍在</span><span class="tree__tag">保留中</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 04 架构与边界 ══════════ -->
+  <section class="section" id="system" aria-labelledby="arch-h" style="--h:1">
+    <div class="wrap">
+      <div class="grid" style="align-items:end">
+        <div class="span-5"><h2 id="arch-h">谁在中间，<span class="muted">谁在两边。</span></h2></div>
+        <div class="span-6 start-7"><p class="t-body muted">业务平台只在左边提交申请。中间的控制面持有全部状态，最右边只负责执行。越界一次，半年后就会变成第二套并行实现。</p></div>
+      </div>
+
+      <div class="mini" style="margin-top:var(--s-6)" role="img" aria-label="三层架构：业务平台经控制面调用执行层">
+        <div class="mini__col">
+          <h3>业务平台<small>只提交模板与会话</small></h3>
+          <div class="mini__row"><b>teachos</b><b>embodied-sim</b><b>adp</b><b>iap</b></div>
+        </div>
+        <div class="mini__ar"><svg width="26" height="10" viewBox="0 0 26 10" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1 5h20"/><path d="m17 1.8 4 3.2-4 3.2"/></svg></div>
+        <div class="mini__col mini__col--core">
+          <h3>UniCore<small>控制面 · 全部状态</small></h3>
+          <div class="mini__row"><b class="ac">会话 / 实例 / 工作区</b><b class="ac">模板 · 镜像资产</b><b class="ac">调度 · 配额 · 任务</b><b class="ac">访问票据 · 审计</b></div>
+        </div>
+        <div class="mini__ar"><svg width="26" height="10" viewBox="0 0 26 10" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1 5h20"/><path d="m17 1.8 4 3.2-4 3.2"/></svg></div>
+        <div class="mini__col">
+          <h3>执行层<small>只被控制面调用</small></h3>
+          <div class="mini__row"><b>Node Agent · Docker</b><b>Proxmox VE</b><b>Harbor</b><b>共享存储</b></div>
+        </div>
+      </div>
+
+      <div class="cmp" style="margin-top:var(--s-6)">
+        <div class="cmp__h">能力</div><div class="cmp__h ac">UniCore</div><div class="cmp__h">归属</div>
+        <div>节点、容量、心跳</div><div>负责</div><div class="cmp__n">—</div>
+        <div>镜像资产与版本（记 digest）</div><div>负责</div><div class="cmp__n">制品存 Harbor</div>
+        <div>环境模板、实例、会话、工作区</div><div>负责</div><div class="cmp__n">—</div>
+        <div>调度、配额、异步任务</div><div>负责</div><div class="cmp__n">—</div>
+        <div>教师端、学生端、课程、班级</div><div class="cmp__n">不做</div><div class="cmp__n">业务平台</div>
+        <div>智能体、工作流、知识库</div><div class="cmp__n">不做</div><div class="cmp__n">业务平台</div>
+        <div>虚拟机执行与快照</div><div class="cmp__n">不做</div><div class="cmp__n">Proxmox VE</div>
+      </div>
+      <p class="t-small muted" style="margin-top:12px">业务平台之间可以横向对接，但那条链路与本平台无关：不中转、不鉴权、不记账。<a class="link" href="architecture.html">打开六张图纸</a></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer closing footer--statement" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--type">
+      <div class="section-head"><h2 id="close-h">先看原型，再定接口。</h2></div>
+      <p class="t-lead muted" style="max-width:44ch;margin:0 0 24px">原型每个视图都能点：切换模块、打开实例、进终端；删除时要求输入实例名。边界与调度规则在架构页。</p>
+      <a class="btn btn--primary btn--xl" href="console.html">打开控制台原型<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-6 stack-5">
+          <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>UniCore</a>
+          <p class="footer__lede">统一容器与虚拟化管理中心。内部基础设施产品，只有一个管理端。</p>
+        </div>
+        <div class="span-3 start-7 footer__col">
+          <h3>原型</h3>
+          <ul>
+            <li><a href="console.html">控制台</a></li>
+            <li><a href="architecture.html">架构与流程</a></li>
+            <li><a href="#system">产品边界</a></li>
+          </ul>
+        </div>
+        <div class="span-3 footer__col">
+          <h3>基线</h3>
+          <ul>
+            <li><a href="architecture.html#s3">创建时序</a></li>
+            <li><a href="architecture.html#s5">调度决策</a></li>
+            <li><a href="architecture.html#s4">对象模型</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 UniCore</span>
+        <span>原型数据为示例，非真实机房数值</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+</body>
+</html>

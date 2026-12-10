@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniCore · 架构与流程</title>
+<meta name="description" content="统一容器与虚拟化管理中心的分层架构、双运行时适配、实例创建时序、数据模型、调度决策与产品边界。">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --p-bg:#fff; --p-surface:#f4f4f4; --p-ink:#111; --p-muted:#6b6b6b;
+  --p-accent:#1a4be0; --line:rgba(17,17,17,.12); --soft:rgba(17,17,17,.07);
+  --ok:#0f7a4d; --warn:#a8630a; --bad:#b42318;
+  --ft:"Outfit",system-ui,sans-serif; --fm:"DM Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--p-bg);color:var(--p-ink);font-family:var(--ft);font-size:15px;line-height:1.6;-webkit-font-smoothing:antialiased}
+
+/* ── 页壳 ─────────────────────────────────────────── */
+.arc-top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:14px;height:46px;padding:0 24px;font-size:12.5px;background:rgba(255,255,255,.94);border-bottom:1px solid var(--line);backdrop-filter:blur(6px)}
+.arc-top b{font-weight:500}
+.arc-top .sp{flex:1}
+.arc-top a{color:var(--p-accent);text-decoration:none}
+.arc-top a:hover{text-decoration:underline}
+
+.page{max-width:1120px;margin:0 auto;padding:44px 24px 96px}
+.kicker{display:inline-flex;align-items:center;gap:6px;font-family:var(--fm);font-size:11px;letter-spacing:.02em;color:var(--p-muted);text-transform:none}
+.kicker i{width:5px;height:5px;border-radius:50%;background:var(--p-accent);font-style:normal}
+h1{max-width:24ch;margin:12px 0 14px;font-size:clamp(28px,3.6vw,44px);font-weight:400;letter-spacing:-.035em;line-height:1.1}
+.lead{max-width:64ch;margin:0 0 8px;font-size:16px;color:var(--p-muted)}
+.lead b{color:var(--p-ink);font-weight:500}
+
+.doc{display:grid;grid-template-columns:186px minmax(0,1fr);gap:44px;margin-top:40px}
+.toc{position:sticky;top:70px;align-self:start;font-size:12.5px}
+.toc p{margin:0 0 8px;font-family:var(--fm);font-size:10.5px;color:var(--p-muted)}
+.toc a{display:block;padding:4px 0;color:var(--p-muted);text-decoration:none;border-left:2px solid transparent;padding-left:9px;margin-left:-11px}
+.toc a:hover{color:var(--p-ink);border-left-color:var(--line)}
+.toc a.on{color:var(--p-ink);border-left-color:var(--p-accent)}
+
+section[id]{padding-top:8px;margin-bottom:64px}
+section[id]>h2{margin:0 0 6px;font-size:22px;font-weight:500;letter-spacing:-.02em}
+section[id]>h2 span{font-family:var(--fm);font-size:11px;font-weight:400;color:var(--p-muted);margin-right:8px;letter-spacing:0}
+section[id]>.sub{margin:0 0 20px;max-width:66ch;font-size:14px;color:var(--p-muted)}
+h3{font-size:14.5px;font-weight:500;margin:26px 0 10px;letter-spacing:-.01em}
+.note{font-size:12.5px;color:var(--p-muted);max-width:70ch;margin:10px 0 0}
+
+/* ── 图通用 ───────────────────────────────────────── */
+.fig{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--p-bg);overflow:hidden}
+.fig+caption,.fig__cap{display:block;margin-top:9px;font-size:11.5px;color:var(--p-muted)}
+.fig__head{display:flex;align-items:center;gap:8px;margin-bottom:14px;font-family:var(--fm);font-size:10.5px;color:var(--p-muted)}
+.fig__head b{color:var(--p-ink);font-weight:500;font-family:var(--ft);font-size:12.5px}
+
+.bx{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:var(--p-bg)}
+.bx b{display:block;font-size:12.5px;font-weight:500;line-height:1.35}
+.bx small{display:block;margin-top:2px;font-family:var(--fm);font-size:10.5px;color:var(--p-muted);line-height:1.4}
+.bx--core{border-color:rgba(26,75,224,.4);background:rgba(26,75,224,.045)}
+.bx--soft{background:var(--p-surface);border-color:var(--soft)}
+.bx--dash{border-style:dashed;border-color:rgba(17,17,17,.2)}
+
+.chip{display:inline-flex;align-items:center;height:19px;padding:0 6px;margin:2px 3px 0 0;font-family:var(--fm);font-size:10px;color:var(--p-muted);background:var(--p-surface);border:1px solid var(--soft);border-radius:5px;white-space:nowrap}
+.chip--a{color:var(--p-accent);border-color:rgba(26,75,224,.28);background:rgba(26,75,224,.06)}
+
+.ar{display:grid;place-items:center;height:22px;color:rgba(17,17,17,.32)}
+.ar svg{width:12px;height:22px}
+.ar--h{display:inline-grid;place-items:center;width:26px;color:rgba(17,17,17,.32)}
+.ar--h svg{width:26px;height:10px}
+
+/* ── 1 分层 ───────────────────────────────────────── */
+.layers{display:grid;gap:0}
+.layer{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;align-items:center;padding:11px 12px;border:1px solid var(--line);border-radius:9px;background:var(--p-bg)}
+.layer--core{border-color:rgba(26,75,224,.4);background:rgba(26,75,224,.04)}
+.layer--plane{background:var(--p-surface);border-color:var(--soft)}
+.layer__k{font-size:12px;font-weight:500}
+.layer__k small{display:block;font-family:var(--fm);font-size:9.5px;font-weight:400;color:var(--p-muted)}
+.layer__v{display:flex;flex-wrap:wrap;gap:5px}
+
+/* ── 2 双运行时 ───────────────────────────────────── */
+.dual{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.dual__col{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px}
+.dual__hd{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500}
+.dual__hd em{font-family:var(--fm);font-size:10.5px;font-style:normal;color:var(--p-muted);font-weight:400}
+.cap{display:grid;gap:4px;margin-top:4px}
+.cap span{display:flex;align-items:center;gap:6px;font-family:var(--fm);font-size:10.5px;color:var(--p-muted)}
+.cap i{width:12px;height:12px;border-radius:3px;border:1px solid var(--line);display:grid;place-items:center;font-style:normal;font-size:8px}
+.cap i.y{color:#fff;background:var(--p-accent);border-color:var(--p-accent)}
+.cap i.n{color:rgba(17,17,17,.28)}
+
+/* ── 3 泳道时序 ───────────────────────────────────── */
+.lanes{display:grid;grid-template-columns:52px repeat(5,minmax(0,1fr));gap:0;font-size:11px}
+.lanes__hd{display:grid;grid-template-columns:52px repeat(5,minmax(0,1fr));gap:0;margin-bottom:6px}
+.lanes__hd span{padding:0 6px;font-family:var(--fm);font-size:10px;color:var(--p-muted)}
+.lanes__hd span:first-child{font-family:var(--ft)}
+.lane-row{display:grid;grid-template-columns:52px repeat(5,minmax(0,1fr));grid-column:1/-1;align-items:center;min-height:38px;border-top:1px dashed var(--soft)}
+.lane-row:first-of-type{border-top:0}
+.lane-n{font-family:var(--fm);font-size:10px;color:var(--p-muted)}
+.lane{position:relative;padding:4px 5px}
+.lane b{display:block;padding:5px 7px;font-size:11px;font-weight:500;line-height:1.3;background:var(--p-surface);border:1px solid var(--soft);border-radius:6px}
+.lane b.a{background:rgba(26,75,224,.07);border-color:rgba(26,75,224,.3);color:var(--p-accent)}
+.lane b.d{background:var(--p-bg);border-style:dashed}
+.lane em{display:block;margin-top:2px;font-family:var(--fm);font-size:9.5px;font-style:normal;color:var(--p-muted)}
+
+/* ── 4 数据模型 ───────────────────────────────────── */
+.model{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr) 34px minmax(0,1fr);align-items:center;gap:0}
+.model .bx{min-height:96px}
+.rel{display:grid;place-items:center;font-family:var(--fm);font-size:9.5px;color:var(--p-muted);text-align:center;line-height:1.2}
+
+/* ── 5 流程 ───────────────────────────────────────── */
+.flow{display:grid;gap:0;max-width:560px}
+.flow__step{display:grid;grid-template-columns:26px minmax(0,1fr);gap:11px;align-items:start}
+.flow__n{display:grid;place-items:center;width:22px;height:22px;margin-top:2px;font-family:var(--fm);font-size:10px;color:var(--p-muted);border:1px solid var(--line);border-radius:50%}
+.flow__c{border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:12px;line-height:1.45}
+.flow__c b{font-weight:500}
+.flow__c small{display:block;font-family:var(--fm);font-size:10px;color:var(--p-muted);margin-top:2px}
+.flow__c--q{border-left:3px solid var(--p-accent);background:rgba(26,75,224,.04)}
+.flow__c--no{border-color:rgba(180,35,24,.28);background:rgba(180,35,24,.04)}
+.flow__c--yes{border-color:rgba(15,122,77,.28);background:rgba(15,122,77,.04)}
+
+/* ── 6 边界 ───────────────────────────────────────── */
+.bound{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+.bound__col{padding:12px;border:1px solid var(--line);border-radius:10px}
+.bound__col--core{border-color:rgba(26,75,224,.4);background:rgba(26,75,224,.04)}
+.bound__col h4{margin:0 0 8px;font-size:12.5px;font-weight:500}
+.bound__col h4 small{display:block;font-family:var(--fm);font-size:9.5px;font-weight:400;color:var(--p-muted);margin-top:2px}
+.bound__col ul{margin:0;padding:0;list-style:none;display:grid;gap:5px}
+.bound__col li{font-size:11.5px;color:var(--p-muted);padding-left:12px;position:relative;line-height:1.45}
+.bound__col li::before{content:"";position:absolute;left:0;top:7px;width:4px;height:4px;border-radius:50%;background:rgba(17,17,17,.24)}
+.bound__col--core li::before{background:var(--p-accent)}
+
+table.t{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
+table.t th{padding:0 10px;height:30px;text-align:left;font-size:11px;font-weight:500;color:var(--p-muted);background:var(--p-surface);border-bottom:1px solid var(--line);white-space:nowrap}
+table.t td{height:32px;padding:0 10px;border-bottom:1px solid var(--soft);white-space:nowrap}
+table.t tr:last-child td{border-bottom:0}
+table.t .m{font-family:var(--fm);font-size:11px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.dim{color:var(--p-muted)}
+
+@media (max-width:900px){
+  .doc{grid-template-columns:1fr;gap:24px}
+  .toc{position:static;display:flex;flex-wrap:wrap;gap:4px 14px}
+  .toc p{display:none}
+  .layer{grid-template-columns:1fr;gap:8px}
+  .dual,.bound{grid-template-columns:1fr}
+  .model{grid-template-columns:1fr;gap:8px}
+  .rel{grid-template-columns:1fr;height:26px}
+  .model .rel svg{transform:rotate(90deg)}
+  .lanes,.lanes__hd{grid-template-columns:40px repeat(5,minmax(0,1fr))}
+  .lanes{font-size:10px}
+  .lane b{font-size:10px}
+}
+</style>
+</head>
+<body>
+
+<div class="arc-top">
+  <b>UniCore</b><span class="dim">· 架构与流程</span>
+  <span class="sp"></span>
+  <a href="index.html">产品页</a>
+  <a href="console.html">控制台原型</a>
+</div>
+
+<div class="page">
+  <span class="kicker"><i></i>技术基线 · v0.1 · 2026-12</span>
+  <h1>一个控制面，两种运行时，三层对象。</h1>
+  <p class="lead">业务平台只认识 <b>template_id</b> 与 <b>session_id</b>。下面六张图说明它们之间到底怎么走：分层、适配、创建、建模、调度、边界。</p>
+
+  <div class="doc">
+    <nav class="toc" aria-label="目录">
+      <p>本页图纸</p>
+      <a href="#s1" class="on">01 分层架构</a>
+      <a href="#s2">02 双运行时适配</a>
+      <a href="#s3">03 创建实例时序</a>
+      <a href="#s4">04 对象与生命周期</a>
+      <a href="#s5">05 调度决策</a>
+      <a href="#s6">06 产品边界</a>
+    </nav>
+
+    <div>
+
+      <!-- ══════════ 01 分层 ══════════ -->
+      <section id="s1">
+        <h2><span>01</span>分层架构</h2>
+        <p class="sub">从上到下六层。控制面持有一切状态，计算面只做执行；两处之间只有 Node Agent 一条通道。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>控制面与计算面的分界</b><span>· 只有 Agent 持有 Docker Socket</span></div>
+          <div class="layers">
+            <div class="layer">
+              <div class="layer__k">业务平台<small>business</small></div>
+              <div class="layer__v">
+                <span class="chip">teachos</span><span class="chip">embodied-sim</span><span class="chip">adp</span><span class="chip">iap</span>
+              </div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="layer layer--core">
+              <div class="layer__k">控制面<small>control plane</small></div>
+              <div class="layer__v">
+                <span class="chip chip--a">管理端 API</span><span class="chip chip--a">开放 API</span><span class="chip chip--a">认证授权</span><span class="chip chip--a">节点/模板/实例/会话</span><span class="chip chip--a">配额</span><span class="chip chip--a">调度</span><span class="chip chip--a">任务队列</span><span class="chip chip--a">审计</span>
+              </div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="layer">
+              <div class="layer__k">运行时适配<small>runtime adapter</small></div>
+              <div class="layer__v">
+                <span class="chip">RegistryAdapter · Harbor</span><span class="chip chip--a">DockerAdapter</span><span class="chip">ProxmoxAdapter</span>
+              </div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="layer">
+              <div class="layer__k">计算面<small>compute plane</small></div>
+              <div class="layer__v">
+                <span class="chip chip--a">Node Agent（持 Socket）</span><span class="chip">Docker Worker ×2</span><span class="chip">Proxmox 节点</span><span class="chip">共享存储</span>
+              </div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="layer">
+              <div class="layer__k">访问面<small>access plane</small></div>
+              <div class="layer__v">
+                <span class="chip">统一访问代理</span><span class="chip">Web 终端</span><span class="chip">Web 桌面</span><span class="chip">虚拟机控制台</span><span class="chip">一次性票据</span>
+              </div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="layer layer--plane">
+              <div class="layer__k">存储面<small>storage</small></div>
+              <div class="layer__v">
+                <span class="chip">PostgreSQL 16</span><span class="chip">Redis 7</span><span class="chip">Harbor（镜像制品）</span><span class="chip">对象存储（VM 镜像）</span><span class="chip">共享存储（Workspace）</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="note">业务平台到控制面走 HTTPS + 平台凭证；控制面到 Agent 走受控接口，Agent 是唯一持有 Docker Socket 的进程。控制面本身不挂 Socket。</p>
+      </section>
+
+      <!-- ══════════ 02 双运行时 ══════════ -->
+      <section id="s2">
+        <h2><span>02</span>双运行时适配</h2>
+        <p class="sub">同一个抽象，两种实现。能力不装作对等：没声明的能力在请求校验阶段就被拒，不会等到运行时抛错。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>RuntimeAdapter</b><span>· 7 个必选方法 + 能力声明</span></div>
+
+          <div class="bx bx--core" style="margin-bottom:14px">
+            <b>统一对象与调度</b>
+            <small>Session · Instance · Workspace · EnvironmentTemplate · ResourceSpec · ProvisioningTask</small>
+            <div style="margin-top:6px">
+              <span class="chip chip--a">create</span><span class="chip chip--a">start</span><span class="chip chip--a">stop</span><span class="chip chip--a">restart</span><span class="chip chip--a">delete</span><span class="chip chip--a">status</span><span class="chip chip--a">metrics</span>
+            </div>
+          </div>
+
+          <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+          <div class="dual">
+            <div class="dual__col">
+              <div class="dual__hd">DockerAdapter <em>runtime_type = docker</em></div>
+              <div class="cap">
+                <span><i class="y">✓</i> start / stop / restart / delete</span>
+                <span><i class="y">✓</i> terminal（exec PTY）</span>
+                <span><i class="y">✓</i> logs · metrics（cgroup）</span>
+                <span><i class="y">✓</i> pause</span>
+                <span><i class="y">✓</i> image.pull / list / remove</span>
+                <span><i class="n">✕</i> snapshot</span>
+                <span><i class="n">✕</i> console</span>
+              </div>
+              <p class="note" style="margin:6px 0 0">创建秒级完成；允许 CPU 与内存超卖，request 与 limit 分开记账。</p>
+            </div>
+            <div class="dual__col">
+              <div class="dual__hd">ProxmoxAdapter <em>runtime_type = proxmox</em></div>
+              <div class="cap">
+                <span><i class="y">✓</i> start / stop / restart / delete</span>
+                <span><i class="y">✓</i> snapshot（qcow2 / LVM-thin）</span>
+                <span><i class="y">✓</i> console（VNC / 串口）</span>
+                <span><i class="y">✓</i> metrics（PVE rrddata）</span>
+                <span><i class="n">✕</i> terminal（无 exec，靠 SSH）</span>
+                <span><i class="n">✕</i> pause</span>
+                <span><i class="n">✕</i> image.*（走导入链路）</span>
+              </div>
+              <p class="note" style="margin:6px 0 0">创建是异步任务（返回 UPID）；不超卖，request 恒等于 limit。</p>
+            </div>
+          </div>
+        </div>
+        <p class="note">同一个 Instance 生命周期内不换运行时，也不做容器↔虚拟机互转。需要另一种形态时，是新建一个实例。</p>
+      </section>
+
+      <!-- ══════════ 03 时序 ══════════ -->
+      <section id="s3">
+        <h2><span>03</span>创建实例时序</h2>
+        <p class="sub">业务平台只发一次请求就返回。之后每一步都在控制面内部推进，用 task 追踪，用回调通知结果。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>POST /api/v1/sessions → session.ready</b><span>· 两条路径在 Agent 处分叉</span></div>
+
+          <div class="lanes__hd" aria-hidden="true">
+            <span>步</span><span>业务平台</span><span>控制面</span><span>调度器</span><span>Node Agent</span><span>运行时</span>
+          </div>
+          <div class="lanes">
+            <div class="lane-row">
+              <span class="lane-n">01</span>
+              <span class="lane"><b class="a">POST /sessions</b><em>+ Idempotency-Key</em></span>
+              <span class="lane"><b>验签 · 查模板授权</b><em>幂等键命中则返回原 task</em></span>
+              <span class="lane"></span><span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">02</span>
+              <span class="lane"><b class="d">202 Accepted</b><em>session_no + task_no</em></span>
+              <span class="lane"><b>写 session / task</b><em>status=PENDING</em></span>
+              <span class="lane"></span><span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">03</span>
+              <span class="lane"></span><span class="lane"></span>
+              <span class="lane"><b class="a">领取任务</b><em>FOR UPDATE SKIP LOCKED</em></span>
+              <span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">04</span>
+              <span class="lane"></span><span class="lane"><b>平台配额 · 模板能力</b><em>不满足即拒绝，不入队</em></span>
+              <span class="lane"><b class="a">硬过滤 + 打分</b><em>空闲比 / 负载 / 镜像本地性</em></span>
+              <span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">05</span>
+              <span class="lane"></span><span class="lane"><b>写 resource_reservation</b><em>带 expires_at</em></span>
+              <span class="lane"><b class="d">选定节点</b><em>无候选 → 排队或拒绝</em></span>
+              <span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">06</span>
+              <span class="lane"></span><span class="lane"><b>instance = CREATING</b><em>runtime_ref 暂空</em></span>
+              <span class="lane"></span>
+              <span class="lane"><b class="a">POST /instances</b><em>RuntimeSpec</em></span>
+              <span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">07</span>
+              <span class="lane"></span><span class="lane"></span><span class="lane"></span>
+              <span class="lane"><b>校验策略 · 幂等命名</b><em>uc-{instance_no} 已存在即复用</em></span>
+              <span class="lane"><b class="d">docker run</b><em>或 qm clone + start</em></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">08</span>
+              <span class="lane"></span><span class="lane"><b>回写 runtime_ref</b><em>仅内部可见</em></span>
+              <span class="lane"></span>
+              <span class="lane"><b class="a">就绪判定</b><em>容器 healthcheck / VM agent ping</em></span>
+              <span class="lane"><b class="d">回调 ready</b></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">09</span>
+              <span class="lane"></span><span class="lane"><b>instance=RUNNING</b><em>session=ACTIVE · 签发票据</em></span>
+              <span class="lane"></span><span class="lane"></span><span class="lane"></span>
+            </div>
+            <div class="lane-row">
+              <span class="lane-n">10</span>
+              <span class="lane"><b class="d">session.ready</b><em>幂等 event_id</em></span>
+              <span class="lane"><b>写审计</b><em>request_id 贯穿</em></span>
+              <span class="lane"></span><span class="lane"></span><span class="lane"></span>
+            </div>
+          </div>
+        </div>
+        <p class="note">第 07 步是两条路径唯一的分叉点：容器走 <span class="m">docker run</span>，虚拟机走 <span class="m">clone → config → start → agent ping</span>。第 08 步的“就绪”定义不同，但向上返回同一个状态。</p>
+
+        <h3>超时与失败怎么落</h3>
+        <table class="t">
+          <thead><tr><th>阶段</th><th>超时</th><th>失败后</th><th>资源</th></tr></thead>
+          <tbody>
+            <tr><td>镜像拉取</td><td class="m">15 min</td><td>重试 3 次，指数退避</td><td>预留保持</td></tr>
+            <tr><td>创建容器 / 克隆虚拟机</td><td class="m">5 min</td><td>任务 FAILED，可重试；排除该节点</td><td>释放预留</td></tr>
+            <tr><td>等待就绪</td><td class="m">2 min</td><td>标记未就绪，实例保留供排查</td><td>保留</td></tr>
+            <tr><td>整体</td><td class="m">20 min</td><td>TIMEOUT，回调业务平台</td><td>释放</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- ══════════ 04 对象 ══════════ -->
+      <section id="s4">
+        <h2><span>04</span>对象与生命周期</h2>
+        <p class="sub">三层对象，三条生命周期。会话是业务平台唯一持有的标识；实例可以重建，工作区不跟着消失。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>Session → Instance / Workspace</b><span>· 一个会话可挂多个实例</span></div>
+
+          <div class="model">
+            <div class="bx bx--core">
+              <b>Session</b>
+              <small>session_no · platform · external_user</small>
+              <div style="margin-top:6px">
+                <span class="chip chip--a">PENDING</span><span class="chip chip--a">ACTIVE</span><span class="chip">CLOSED</span><span class="chip">EXPIRED</span>
+              </div>
+              <small style="margin-top:8px">业务平台唯一需要保存的标识。不暴露任何运行时 ID。</small>
+            </div>
+
+            <div class="rel">
+              <svg width="30" height="10" viewBox="0 0 30 10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 5h24"/><path d="m21 1.6 4 3.4-4 3.4"/></svg>
+              <span>1 : N</span>
+            </div>
+
+            <div class="bx">
+              <b>Instance</b>
+              <small>instance_no · runtime_type · node · runtime_ref</small>
+              <div style="margin-top:6px">
+                <span class="chip">CREATING</span><span class="chip">RUNNING</span><span class="chip">STOPPED</span><span class="chip">FAILED</span><span class="chip">DELETED</span>
+              </div>
+              <small style="margin-top:8px"><span class="m">runtime_ref</span> 是容器 ID 或 vmid，不透明，只增不多用。</small>
+            </div>
+
+            <div class="rel">
+              <svg width="30" height="10" viewBox="0 0 30 10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 5h24"/><path d="m21 1.6 4 3.4-4 3.4"/></svg>
+              <span>挂载</span>
+            </div>
+
+            <div class="bx">
+              <b>Workspace</b>
+              <small>workspace_no · storage_key · quota</small>
+              <div style="margin-top:6px">
+                <span class="chip">ACTIVE</span><span class="chip">ARCHIVED</span>
+              </div>
+              <small style="margin-top:8px">独立生命周期。实例删除后数据保留，按 retain_until 到期清理。</small>
+            </div>
+          </div>
+
+          <div class="ar" style="height:26px"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+          <div class="bx bx--soft">
+            <b>一次实训（示例）</b>
+            <small>S20261210-0014 · teachos · student_0192 · tpl-ros2-jazzy</small>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+              <span class="chip">uc-i-0431 · ros2-lab-01 · 4C/8G</span>
+              <span class="chip">uc-i-0432 · ros2-viz · 2C/4G</span>
+              <span class="chip">ws_20261210_0014 · 20 G</span>
+            </div>
+            <small style="margin-top:8px">释放实例后工作区保留 7 天；下次实训新建实例再挂同一工作区。</small>
+          </div>
+        </div>
+        <p class="note">三条硬规则：实例号不能当会话号用；删实例不能级联删工作区；已发布模板不可改，只能出新版本。</p>
+      </section>
+
+      <!-- ══════════ 05 调度 ══════════ -->
+      <section id="s5">
+        <h2><span>05</span>调度决策</h2>
+        <p class="sub">先硬过滤再打分。过滤基于“声明的能力”，不是“猜它能跑”。没有候选时，要么排队，要么明确拒绝——不静默失败。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>一次创建请求的落点判定</b><span>· Docker 与虚拟机共用同一条判定链</span></div>
+
+          <div class="flow">
+            <div class="flow__step">
+              <span class="flow__n">1</span>
+              <div class="flow__c"><b>取候选节点</b><small>status=ONLINE · enabled · 非维护中</small></div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="flow__step">
+              <span class="flow__n">2</span>
+              <div class="flow__c flow__c--q"><b>能力过滤</b><small>node.capabilities ⊇ template.required_capabilities<br>例：模板要 snapshot，Docker 节点直接被排除</small></div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="flow__step">
+              <span class="flow__n">3</span>
+              <div class="flow__c flow__c--q"><b>资源过滤</b><small>按 request 计，不按 limit：<br>free_cpu ≥ req.cpu · free_mem ≥ req.mem · 实例数未达上限</small></div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="flow__step">
+              <span class="flow__n">4</span>
+              <div class="flow__c"><b>打分</b><small>40×空闲比 + 30×(1−1 分钟负载) + 20×镜像本地性 + 10×(1−近 1 小时失败率)</small></div>
+            </div>
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="flow__step">
+              <span class="flow__n">5</span>
+              <div class="flow__c flow__c--yes"><b>有候选 → 预留 → 创建</b><small>先写 reservation（带 expires_at），再调 Adapter</small></div>
+            </div>
+
+            <div class="ar"><svg viewBox="0 0 12 22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 1v14"/><path d="m2.4 11.6 3.6 4 3.6-4"/></svg></div>
+
+            <div class="flow__step">
+              <span class="flow__n">6</span>
+              <div class="flow__c flow__c--no"><b>无候选 → 分三种结局</b><small>资源不足且可能恢复 → 排队（PENDING，带排队位次）<br>平台配额超限 → 429 UC-4290，不排队<br>无匹配能力/标签 → 422 UC-4221，不排队</small></div>
+            </div>
+          </div>
+        </div>
+        <p class="note">第 4 步里 20 分的“镜像本地性”不是玄学：50 个容器同时拉 12 GB 镜像会产生 600 GB 突发，优先选已有该 digest 的节点等于把冷启动成本前置消掉。</p>
+      </section>
+
+      <!-- ══════════ 06 边界 ══════════ -->
+      <section id="s6">
+        <h2><span>06</span>产品边界</h2>
+        <p class="sub">三块地，边界画死。任何一边越界，都会在半年后变成第二套并行的实现。</p>
+
+        <div class="fig">
+          <div class="fig__head"><b>谁负责什么</b><span>· 冲突时以此为准</span></div>
+          <div class="bound">
+            <div class="bound__col">
+              <h4>业务平台<small>teachos / embodied-sim / adp / iap</small></h4>
+              <ul>
+                <li>教师、学生、课程、班级</li>
+                <li>实训任务与报告提交</li>
+                <li>智能体、工作流、知识库</li>
+                <li>仿真场景与资产</li>
+                <li>选择模板、发起申请、展示入口</li>
+                <li>接收回调、更新本地状态</li>
+              </ul>
+            </div>
+            <div class="bound__col bound__col--core">
+              <h4>UniCore<small>本平台</small></h4>
+              <ul>
+                <li>节点注册、心跳、容量</li>
+                <li>镜像资产与版本（记 digest）</li>
+                <li>环境模板与发布</li>
+                <li>实例、会话、工作区生命周期</li>
+                <li>调度、配额、异步任务</li>
+                <li>访问凭证签发与审计</li>
+              </ul>
+            </div>
+            <div class="bound__col">
+              <h4>底层设施<small>Harbor / Proxmox / 存储</small></h4>
+              <ul>
+                <li>Harbor：镜像制品存储与扫描</li>
+                <li>Proxmox：虚拟机执行与快照</li>
+                <li>共享存储：工作区数据</li>
+                <li>对象存储：VM 镜像文件</li>
+                <li>不对外暴露给业务平台</li>
+                <li>不被 UniCore 重新实现</li>
+              </ul>
+            </div>
+          </div>
+
+          <h3>明确不做的六件事</h3>
+          <table class="t">
+            <thead><tr><th>不做</th><th>为什么</th><th>归谁</th></tr></thead>
+            <tbody>
+              <tr><td>教师端 / 学生端</td><td>只有一个管理端，教师学生留在业务平台</td><td class="dim">业务平台</td></tr>
+              <tr><td>账号与组织体系</td><td>只信任平台签名的用户标识</td><td class="dim">业务平台 / IdP</td></tr>
+              <tr><td>课程、班级、任务</td><td>一旦进来就无法和平台解耦</td><td class="dim">业务平台</td></tr>
+              <tr><td>镜像存储与分发</td><td>Harbor 已经在做，且做得更好</td><td class="dim">Harbor</td></tr>
+              <tr><td>虚拟机执行</td><td>KVM 与存储交给 Proxmox</td><td class="dim">Proxmox VE</td></tr>
+              <tr><td>平台自建的远程连接</td><td>过渡手段，不进本平台模型</td><td class="dim">业务平台自持</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">业务平台之间可以横向对接（教学平台调智能体平台），但那条链路与本平台无关：UniCore 不中转、不鉴权、不记账。</p>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var secs = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+  function onScroll() {
+    var y = window.scrollY + 120, i = 0;
+    secs.forEach(function (s, k) { if (s && s.offsetTop <= y) i = k; });
+    links.forEach(function (a, k) { a.classList.toggle('on', k === i); });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+})();
+</script>
+</body>
+</html>
