@@ -11,6 +11,18 @@
 
 字体走 Google Fonts（Outfit + DM Mono），离线时回落到系统字体，布局不受影响。
 
+## 依赖：设计 kit 不在仓库里
+
+页面引用了设计 kit 的 7 个文件（`system.css`、`system.js`、`ui/cards.css`、`motion/motion.css`、`layout/layout.css`、`layout/layout.js`、`icons/icon.css`）。整份 kit 是 1591 个文件 / 32 MB，不 vendored 进产品仓库。拿到新克隆后先拷贝一次：
+
+```powershell
+$skill = "C:\Users\EDY\.dsh\skills\design-taste-frontend"
+Copy-Item "$skill\assets" "D:\hy_project\UniCore\prototype\" -Recurse -Force
+```
+
+`console.html` 与 `architecture.html` 不依赖 kit（只用 `console.css` 与内联样式），没有 assets 也能打开。
+
+
 ---
 
 ## 从调研里落地的五条
