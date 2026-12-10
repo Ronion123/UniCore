@@ -1,0 +1,70 @@
+# ── 操作系统 / IDE ────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.swp
+*.swo
+
+# ── 临时产物（不纳入版本管理）────────────────────
+# .tmp-pdf/：把 PDF 渲染成 PNG 用来阅读的中间产物
+.tmp-pdf/
+.tmp/
+temp/
+*.tmp
+*.log
+
+# ── Python ──────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# ── Node / 前端 ─────────────────────────────────
+node_modules/
+.pnpm-store/
+.npm/
+dist/
+build/
+.umi/
+.umi-production/
+*.tsbuildinfo
+.eslintcache
+
+# ── 环境变量与密钥（绝不入库）───────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+credentials/
+
+# ── 运行时数据（本地库 / 工作区 / 备份）─────────
+data/
+runtime-data/
+workspaces/
+backups/
+*.sqlite
+*.db
+*.dump
+
+# ── 其它 ────────────────────────────────────────
+*.bak
+*.orig
+*.rej
