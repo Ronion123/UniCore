@@ -602,3 +602,53 @@
   .uc-split__list { border-right: 0; border-bottom: 1px solid var(--uc-line); max-height: 210px; }
   .uc-search { display: none; }
 }
+
+/* ── 镜像与模板合并后的提示行 ───────────────────────── */
+.uc-hint { margin: 0 0 12px; max-width: 70ch; font-size: 12.5px; color: var(--uc-muted); }
+
+/* ── 工作区用量：总览的一张卡，不建独立页 ───────────── */
+.uc-ws { display: grid; gap: 0; }
+.uc-ws__row { display: grid; grid-template-columns: minmax(0,1fr) 92px 74px; gap: 10px; align-items: center; padding: 7px 13px; border-bottom: 1px solid var(--uc-line-soft); font-size: 12.5px; }
+.uc-ws__row:last-child { border-bottom: 0; }
+.uc-ws__row b { font-family: var(--font-mono); font-size: 11.5px; font-weight: 400; }
+.uc-ws__row small { display: block; margin-top: 1px; font-size: 11px; color: var(--uc-muted); }
+
+/* ── 终端接管条（不可折叠）与只读/可写开关 ─────────── */
+.uc-takeover { display: flex; align-items: center; gap: 9px; padding: 7px 12px; font-size: 12px; color: #7a4a08; background: var(--uc-warn-bg); border-bottom: 1px solid rgba(168, 99, 10, .3); }
+.uc-takeover b { font-weight: 500; color: var(--uc-warn); }
+.uc-takeover .uc-spacer { flex: 1; }
+.uc-takeover__note { font-size: 11px; color: #7a4a08; opacity: .85; }
+.uc-ro { display: inline-flex; gap: 2px; padding: 2px; background: rgba(17, 17, 17, .06); border-radius: 6px; }
+.uc-ro button { height: 20px; padding: 0 7px; font: inherit; font-size: 10.5px; color: var(--uc-muted); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.uc-ro button.is-on { color: var(--uc-ink); background: var(--uc-bg); font-weight: 500; }
+
+/* ── 创建队列的展开态：分批下发 ─────────────────────── */
+.uc-batch__hd,
+.uc-batch__row { display: grid; grid-template-columns: 84px minmax(0, 1fr) 88px 76px; gap: 12px; align-items: center; }
+.uc-batch__hd { padding: 8px 13px; font-size: 11.5px; color: var(--uc-muted); background: var(--uc-surface); border-bottom: 1px solid var(--uc-line); }
+.uc-batch__row { padding: 8px 13px; border-bottom: 1px solid var(--uc-line-soft); font-size: 12.5px; }
+.uc-batch__row:last-child { border-bottom: 0; }
+.uc-batch__row.is-now { background: rgba(26, 75, 224, .04); }
+.uc-batch__row .num { font-family: var(--font-mono); font-size: 11.5px; }
+
+@media (max-width: 900px) {
+  .uc-ws__row { grid-template-columns: minmax(0, 1fr) 74px; }
+  .uc-ws__row > :last-child { display: none; }
+  .uc-batch__hd, .uc-batch__row { grid-template-columns: 64px minmax(0, 1fr) 72px; }
+  .uc-batch__hd > :last-child, .uc-batch__row > :last-child { display: none; }
+}
+
+/* 复核勾选（释放工作区） */
+.uc-check { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; font-size: 12px; color: var(--uc-ink); cursor: pointer; }
+.uc-check input { width: 14px; height: 14px; margin: 1px 0 0; accent-color: var(--uc-bad); }
+
+/* hidden 属性必须赢过 .uc-modal 的 display:grid（UA 样式被类选择器盖掉） */
+.uc-modal[hidden] { display: none; }
+
+/* 横幅图标不设宽度会被 SVG 默认 100% 撑满 */
+.uc-banner > svg { flex: 0 0 auto; width: 14px; height: 14px; }
+.uc-takeover > svg { flex: 0 0 auto; width: 14px; height: 14px; }
+
+/* 控制台页签：只在可见时用 flex，避免内联 display 压过 [hidden] */
+[data-dpane] { min-height: 0; }
+[data-dpane="console"]:not([hidden]) { display: flex; flex-direction: column; }

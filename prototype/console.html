@@ -119,11 +119,7 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
           <p class="uc-rail__group">环境</p>
           <button class="uc-nav" data-go="templates" type="button">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/><path d="M2.7 5 8 7.8 13.3 5M8 7.8v6"/></svg>
-            <span>环境模板</span><em>18</em>
-          </button>
-          <button class="uc-nav" data-go="images" type="button">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 10.5 6 7l3.2 3.2M9.4 8.6 11 7l2.5 2.4"/><circle cx="10.2" cy="5.2" r="1"/></svg>
-            <span>镜像</span><em>9</em>
+            <span>镜像与模板</span><em>27</em>
           </button>
 
           <p class="uc-rail__group">基础设施</p>
@@ -217,21 +213,21 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
                 <div class="uc-panel">
                   <div class="uc-panel__hd"><h2>节点水位</h2><span class="uc-meta uc-chip">按 request 计</span></div>
                   <div class="uc-nodes" style="padding:11px 13px">
-                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                    <div class="uc-node">
                       <div class="uc-node__id"><b>uc-worker-01</b><small>docker · 8C / 32G · 14 实例</small></div>
                       <div class="uc-meters">
                         <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:62%"></i></span><span class="uc-meter__v">4.9 / 8</span></div>
                         <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:71%"></i></span><span class="uc-meter__v">22.7 / 32 G</span></div>
                       </div>
                     </div>
-                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                    <div class="uc-node">
                       <div class="uc-node__id"><b>uc-worker-02</b><small>docker · 8C / 32G · 11 实例</small></div>
                       <div class="uc-meters">
                         <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i style="--w:44%"></i></span><span class="uc-meter__v">3.5 / 8</span></div>
                         <div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i style="--w:55%"></i></span><span class="uc-meter__v">17.6 / 32 G</span></div>
                       </div>
                     </div>
-                    <div class="uc-node" style="grid-template-columns:150px minmax(0,1fr)">
+                    <div class="uc-node">
                       <div class="uc-node__id"><b>pve-node-01</b><small>proxmox · 32C / 128G · 13 VM</small></div>
                       <div class="uc-meters">
                         <div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i class="is-warn" style="--w:81%"></i></span><span class="uc-meter__v">25.9 / 32</span></div>
@@ -242,7 +238,7 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
                 </div>
 
                 <div class="uc-panel">
-                  <div class="uc-panel__hd"><h2>创建队列</h2><span class="uc-meta uc-chip">并发上限 5</span></div>
+                  <div class="uc-panel__hd"><h2>创建队列</h2><span class="uc-meta uc-chip">并发上限 5</span><span class="uc-spacer"></span><button class="uc-btn uc-btn--ghost uc-btn--sm" data-go="queue" type="button">展开</button></div>
                   <div class="uc-task">
                     <b>S20261210-0016 · tpl-ubuntu-desktop</b><em>3 / 5</em>
                     <div class="uc-task__bar"><span class="uc-bar-track"><i style="--w:60%"></i></span></div>
@@ -263,9 +259,84 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
                   </ul>
                 </div>
               </div>
+
+              <div class="uc-panel" style="margin-top:14px">
+                <div class="uc-panel__hd">
+                  <h2>工作区用量</h2>
+                  <span class="uc-meta uc-chip">按占用排序 · Top 5</span>
+                  <span class="uc-spacer"></span>
+                  <span class="uc-meta">即将到期 <b style="color:var(--uc-warn)">3</b></span>
+                </div>
+                <div class="uc-ws">
+                  <div class="uc-ws__row">
+                    <div><b>ws_20261210_0014</b><small>student_0192 · 最后挂载 12:04</small></div>
+                    <div><span class="num">18.6 / 20 G</span><span class="uc-bar-track uc-ws__bar"><i class="is-warn" style="--w:93%"></i></span></div>
+                    <div class="uc-meta">剩 7 天</div>
+                  </div>
+                  <div class="uc-ws__row">
+                    <div><b>ws_20261210_0011</b><small>student_0177 · 最后挂载 11:31</small></div>
+                    <div><span class="num">14.2 / 20 G</span><span class="uc-bar-track uc-ws__bar"><i style="--w:71%"></i></span></div>
+                    <div class="uc-meta">剩 7 天</div>
+                  </div>
+                  <div class="uc-ws__row">
+                    <div><b>ws_20261209_0033</b><small>会话已关闭 · 实例已释放</small></div>
+                    <div><span class="num">12.0 / 20 G</span><span class="uc-bar-track uc-ws__bar"><i style="--w:60%"></i></span></div>
+                    <div class="uc-meta" style="color:var(--uc-warn)">剩 1 天</div>
+                  </div>
+                  <div class="uc-ws__row">
+                    <div><b>ws_20261210_0013</b><small>u_8842 · 最后挂载 11:52</small></div>
+                    <div><span class="num">9.4 / 20 G</span><span class="uc-bar-track uc-ws__bar"><i style="--w:47%"></i></span></div>
+                    <div class="uc-meta">剩 7 天</div>
+                  </div>
+                  <div class="uc-ws__row">
+                    <div><b>ws_20261210_0009</b><small>u_8811 · 会话异常</small></div>
+                    <div><span class="num">6.1 / 20 G</span><span class="uc-bar-track uc-ws__bar"><i style="--w:31%"></i></span></div>
+                    <div class="uc-meta">剩 5 天</div>
+                  </div>
+                </div>
+              </div>
             </section>
 
-            <!-- ─────────── 实例 ─────────── -->
+            <!-- ─────────── 创建队列（展开态）─────────── -->
+            <section class="uc-body--pad" data-view="queue">
+              <div class="uc-head">
+                <div>
+                  <h1>创建队列</h1>
+                  <p>按并发上限分批下发，不一次性压到节点上。同一个 Idempotency-Key 重放不会重复创建；失败批次不阻塞后续批次。</p>
+                </div>
+                <div class="uc-head__act">
+                  <button class="uc-btn" data-go="overview" type="button">返回总览</button>
+                  <button class="uc-btn uc-btn--pri" type="button">重试失败项</button>
+                </div>
+              </div>
+
+              <div class="uc-panel">
+                <div class="uc-panel__hd">
+                  <h2>T20261210-0031 · tpl-ubuntu-desktop × 50</h2>
+                  <span class="uc-meta uc-chip">会话 S20261210-0016</span>
+                  <span class="uc-spacer"></span>
+                  <span class="uc-st uc-st--warn">第 3 批下发中</span>
+                </div>
+                <div class="uc-fleet" style="margin:12px 13px">
+                  <span><b>50</b><i>总数</i></span>
+                  <span><b>23</b><i>就绪</i></span>
+                  <span><b>1</b><i>失败</i></span>
+                  <span><b>26</b><i>待下发</i></span>
+                  <span><b>38.2s</b><i>单台均值</i></span>
+                  <span><b>约 6 分钟</b><i>预计完成</i></span>
+                </div>
+                <div class="uc-batch">
+                  <div class="uc-batch__hd"><span>批次</span><span>范围</span><span>结果</span><span>耗时</span></div>
+                  <div class="uc-batch__row"><span class="num">第 1 批</span><span class="num">uc-i-0441 … uc-i-0445</span><span>5 就绪</span><span class="num">41s</span></div>
+                  <div class="uc-batch__row"><span class="num">第 2 批</span><span class="num">uc-i-0446 … uc-i-0450</span><span>5 就绪</span><span class="num">39s</span></div>
+                  <div class="uc-batch__row is-now"><span class="num">第 3 批</span><span class="num">uc-i-0451 … uc-i-0455</span><span><span class="uc-st uc-st--warn">4 就绪 · 1 失败</span></span><span class="num">44s</span></div>
+                  <div class="uc-batch__row"><span class="num">第 4 批</span><span class="num">uc-i-0456 … uc-i-0460</span><span class="uc-meta">等待中</span><span class="num">—</span></div>
+                  <div class="uc-batch__row"><span class="num">第 5 批</span><span class="num">uc-i-0461 … uc-i-0465</span><span class="uc-meta">等待中</span><span class="num">—</span></div>
+                </div>
+              </div>
+              <p class="uc-hint">失败的那台（uc-i-0453）已重试 2 次：uc-worker-01 上该镜像层未命中，正在预热。整任务超时 20 分钟，超时后剩余批次停止并回调业务平台。</p>
+            </section>
+
             <section class="uc-body--pad" data-view="instances">
               <div class="uc-head">
                 <div>
@@ -422,52 +493,57 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
               </div>
             </section>
 
-            <!-- ─────────── 模板 ─────────── -->
+            <!-- ─────────── 镜像与模板（合并入口，内部两页签）─────────── -->
             <section class="uc-body--pad" data-view="templates">
               <div class="uc-head">
                 <div>
-                  <h1>环境模板</h1>
-                  <p>模板发布后不可修改，只能新建版本。已发布版本固定镜像 digest，标签被覆盖也不会换掉运行环境。</p>
+                  <h1>镜像与模板</h1>
+                  <p>先有镜像，才有模板。镜像记 digest、扫描与引用；模板记版本、授权与发布。发布后不可改，只能出新版本。</p>
                 </div>
-                <div class="uc-head__act"><button class="uc-btn uc-btn--pri" type="button">新建模板</button></div>
+                <div class="uc-head__act">
+                  <button class="uc-btn" data-biztab="img" type="button">登记镜像</button>
+                  <button class="uc-btn uc-btn--pri" type="button">新建模板</button>
+                </div>
               </div>
-              <div class="uc-banner">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.6 14 13H2z"/><path d="M8 6.4v3M8 11h.01"/></svg>
-                <b>2 个模板有待生效的改动</b><span>tpl-ros2-jazzy 的规格已改，需要重新发布才对新建实例生效</span>
-                <span class="uc-banner__act"><button class="uc-btn uc-btn--sm" type="button">去发布</button></span>
-              </div>
-              <div class="uc-panel">
-                <table class="uc-table">
-                  <thead><tr><th>模板</th><th>状态</th><th>运行时</th><th>镜像 @ digest</th><th>版本</th><th>授权平台</th><th>引用实例</th></tr></thead>
-                  <tbody>
-                    <tr><td><span class="uc-name"><b>tpl-ros2-jazzy</b><small>ROS2 Jazzy 基础开发</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ros2-jazzy@sha256:cc58b4…</td><td class="num">1.4.0</td><td>2</td><td class="num">6</td></tr>
-                    <tr><td><span class="uc-name"><b>tpl-ubuntu-desktop</b><small>Ubuntu 桌面实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ubuntu-desktop@sha256:9f2c71…</td><td class="num">1.1.0</td><td>1</td><td class="num">14</td></tr>
-                    <tr><td><span class="uc-name"><b>tpl-win11-plc</b><small>Windows 11 组态实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">win11-plc.qcow2 · 模板 9001</td><td class="num">1.2.0</td><td>1</td><td class="num">5</td></tr>
-                    <tr><td><span class="uc-name"><b>tpl-rag-lab</b><small>RAG 与向量检索</small></span></td><td><span class="uc-st uc-st--warn">测试中</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">rag-lab@sha256:41ab0e…</td><td class="num">0.9.2</td><td>—</td><td class="num">0</td></tr>
-                    <tr><td><span class="uc-name"><b>tpl-ubuntu-server</b><small>Ubuntu Server 2204</small></span></td><td><span class="uc-st">草稿</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">ubuntu-2204-base · 模板 9002</td><td class="num">—</td><td>—</td><td class="num">0</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
 
-            <!-- ─────────── 镜像 ─────────── -->
-            <section class="uc-body--pad" data-view="images">
-              <div class="uc-head">
-                <div>
-                  <h1>镜像</h1>
-                  <p>UniCore 只管镜像资产的版本与授权；制品本身存在 Harbor。这里记录的是 digest，不是标签。</p>
+              <div class="uc-filter" data-biztabs style="margin-bottom:10px">
+                <button class="is-on" data-biztab="tpl" type="button">环境模板 18</button>
+                <button data-biztab="img" type="button">镜像 9</button>
+              </div>
+
+              <div data-bizpane="tpl">
+                <div class="uc-banner">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2.6 14 13H2z"/><path d="M8 6.4v3M8 11h.01"/></svg>
+                  <b>2 个模板有待生效的改动</b><span>tpl-ros2-jazzy 的规格已改，需要重新发布才对新建实例生效</span>
+                  <span class="uc-banner__act"><button class="uc-btn uc-btn--sm" type="button">去发布</button></span>
+                </div>
+                <div class="uc-panel">
+                  <table class="uc-table">
+                    <thead><tr><th>模板</th><th>状态</th><th>运行时</th><th>镜像 @ digest</th><th>版本</th><th>授权平台</th><th>引用实例</th></tr></thead>
+                    <tbody>
+                      <tr><td><span class="uc-name"><b>tpl-ros2-jazzy</b><small>ROS2 Jazzy 基础开发</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ros2-jazzy@sha256:cc58b4…</td><td class="num">1.4.0</td><td>2</td><td class="num">6</td></tr>
+                      <tr><td><span class="uc-name"><b>tpl-ubuntu-desktop</b><small>Ubuntu 桌面实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">ubuntu-desktop@sha256:9f2c71…</td><td class="num">1.1.0</td><td>1</td><td class="num">14</td></tr>
+                      <tr><td><span class="uc-name"><b>tpl-win11-plc</b><small>Windows 11 组态实训</small></span></td><td><span class="uc-st uc-st--ok">已发布</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">win11-plc.qcow2 · 模板 9001</td><td class="num">1.2.0</td><td>1</td><td class="num">5</td></tr>
+                      <tr><td><span class="uc-name"><b>tpl-rag-lab</b><small>RAG 与向量检索</small></span></td><td><span class="uc-st uc-st--warn">测试中</span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">rag-lab@sha256:41ab0e…</td><td class="num">0.9.2</td><td>—</td><td class="num">0</td></tr>
+                      <tr><td><span class="uc-name"><b>tpl-ubuntu-server</b><small>Ubuntu Server 2204</small></span></td><td><span class="uc-st">草稿</span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">ubuntu-2204-base · 模板 9002</td><td class="num">—</td><td>—</td><td class="num">0</td></tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
-              <div class="uc-panel">
-                <table class="uc-table">
-                  <thead><tr><th>镜像</th><th>运行时</th><th>digest</th><th>大小</th><th>扫描</th><th>模板引用</th><th>最近拉取</th></tr></thead>
-                  <tbody>
-                    <tr><td><span class="uc-name"><b>ros-environments/ros2-jazzy</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:cc58b4…</td><td class="num">4.6 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">3</td><td class="num dim">12:01</td></tr>
-                    <tr><td><span class="uc-name"><b>desktop-environments/ubuntu-desktop</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:9f2c71…</td><td class="num">2.9 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">2</td><td class="num dim">11:44</td></tr>
-                    <tr><td><span class="uc-name"><b>win11-plc.qcow2</b><small>对象存储 · 导入任务 #14</small></span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">sha256:7d31fa…</td><td class="num">38 GB</td><td><span class="uc-st uc-st--warn uc-st--plain">未扫描</span></td><td class="num">1</td><td class="num dim">昨天</td></tr>
-                    <tr><td><span class="uc-name"><b>ai-environments/pytorch-cu121</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:0e9b52…</td><td class="num">8.1 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">0</td><td class="num dim">昨天</td></tr>
-                  </tbody>
-                </table>
+
+              <div data-bizpane="img" hidden>
+                <p class="uc-hint">UniCore 只管镜像资产的版本与授权；制品本身存在 Harbor。这里记录的是 digest，不是标签。</p>
+                <div class="uc-panel">
+                  <table class="uc-table">
+                    <thead><tr><th>镜像</th><th>运行时</th><th>digest</th><th>大小</th><th>扫描</th><th>模板引用</th><th>最近拉取</th></tr></thead>
+                    <tbody>
+                      <tr><td><span class="uc-name"><b>ros-environments/ros2-jazzy</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:cc58b4…</td><td class="num">4.6 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">3</td><td class="num dim">12:01</td></tr>
+                      <tr><td><span class="uc-name"><b>desktop-environments/ubuntu-desktop</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:9f2c71…</td><td class="num">2.9 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">2</td><td class="num dim">11:44</td></tr>
+                      <tr><td><span class="uc-name"><b>win11-plc.qcow2</b><small>对象存储 · 导入任务 #14</small></span></td><td><span class="uc-chip uc-chip--rt">proxmox</span></td><td class="num dim">sha256:7d31fa…</td><td class="num">38 GB</td><td><span class="uc-st uc-st--warn uc-st--plain">未扫描</span></td><td class="num">1</td><td class="num dim">昨天</td></tr>
+                      <tr><td><span class="uc-name"><b>ai-environments/pytorch-cu121</b><small>harbor.unicore.internal</small></span></td><td><span class="uc-chip uc-chip--rt">docker</span></td><td class="num dim">sha256:0e9b52…</td><td class="num">8.1 GB</td><td><span class="uc-st uc-st--ok uc-st--plain">通过</span></td><td class="num">0</td><td class="num dim">昨天</td></tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </section>
 
@@ -569,7 +645,7 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
                       <dt>规格</dt><dd>4 核 / 8192 MB（request 2C/3G）</dd>
                       <dt>节点</dt><dd>uc-worker-01</dd>
                       <dt>归属会话</dt><dd>S20261210-0014</dd>
-                      <dt>工作区</dt><dd>ws_20261210_0014 · 已挂载 20 G</dd>
+                      <dt>工作区</dt><dd>ws_20261210_0014 · 已挂载 20 G<br><button class="uc-btn uc-btn--sm" data-delws="ws_20261210_0014" type="button" style="margin-top:6px">释放工作区</button></dd>
                       <dt>访问</dt><dd>终端 · 一次性票据 60s</dd>
                     </dl>
                   </div>
@@ -589,7 +665,18 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
               </div>
 
               <div data-dpane="console" hidden style="flex:1;min-height:0;padding:0 13px 13px">
-                <div class="uc-term" style="height:100%;border-radius:10px">
+                <div class="uc-takeover">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.2 13.4c.7-2.5 2.6-3.8 4.8-3.8s4.1 1.3 4.8 3.8"/></svg>
+                  <b>正在接管</b>
+                  <span>uc-i-0431 · student_0192 · 来自 teachos</span>
+                  <span class="uc-spacer"></span>
+                  <span class="uc-takeover__note" id="ro-note">学生在自己的终端里会看到「管理员已接入」</span>
+                  <span class="uc-ro" data-rotoggle>
+                    <button class="is-on" data-ro="rw" type="button">可写</button>
+                    <button data-ro="ro" type="button">只读</button>
+                  </span>
+                </div>
+                <div class="uc-term" style="flex:1;min-height:0;border-radius:0 0 10px 10px">
                   <div class="uc-term__hd">
                     <b>uc-i-0431</b><span>·</span><span>/bin/bash</span><span>·</span><span>uc-worker-01</span>
                     <span class="uc-spacer"></span>
@@ -721,6 +808,29 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
           </div>
         </div>
       </div>
+
+      <!-- 释放工作区：数据不可重建，确认强度高于删实例 -->
+      <div class="uc-modal" id="ws-modal" hidden>
+        <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="ws-h">
+          <h3 id="ws-h">释放工作区</h3>
+          <p>工作区数据会永久删除，无法恢复。实例可以重建，这些数据不能。</p>
+          <ul>
+            <li>影响 1 个会话、2 名学生的提交物</li>
+            <li>最后一次挂载 12:04，当前仍挂在 uc-i-0431 上</li>
+            <li>占用 18.6 GB，删除后不可找回</li>
+          </ul>
+          <label for="ws-in" style="font-size:12px;color:var(--p-muted)">输入 <code id="ws-name"></code> 以确认</label>
+          <input id="ws-in" autocomplete="off" spellcheck="false" style="margin-top:6px">
+          <label class="uc-check" for="ws-ack">
+            <input id="ws-ack" type="checkbox">
+            <span>我已知晓该工作区的数据将永久删除</span>
+          </label>
+          <div class="uc-dialog__act">
+            <button class="uc-btn" data-ws-cancel type="button">取消</button>
+            <button class="uc-btn uc-btn--danger" id="ws-ok" disabled type="button">永久删除</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -729,15 +839,31 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
 (function () {
   var app = document.getElementById('app');
   var crumb = document.getElementById('crumb');
-  var names = { overview:'总览', instances:'实例', sessions:'会话', templates:'环境模板', images:'镜像', nodes:'节点', platforms:'业务平台接入', audit:'审计', instance:'实例详情', wizard:'新建实例' };
+  var names = { overview:'总览', instances:'实例', sessions:'会话', templates:'镜像与模板', nodes:'节点', platforms:'业务平台接入', audit:'审计', queue:'创建队列', instance:'实例详情', wizard:'新建实例' };
 
-  function show(view) {
+  function show(view, silent) {
+    if (!names[view]) view = 'overview';
     app.querySelectorAll('[data-view]').forEach(function (s) { s.classList.toggle('is-on', s.dataset.view === view); });
     app.querySelectorAll('.uc-nav').forEach(function (b) { b.classList.toggle('is-on', b.dataset.go === view); });
     crumb.textContent = names[view] || view;
     var body = app.querySelector('.uc-body');
     if (body) body.scrollTop = 0;
+    if (!silent && location.hash.slice(1) !== view) location.hash = view;
   }
+
+  function showDtab(key) {
+    app.querySelectorAll('[data-dtab]').forEach(function (b) { b.classList.toggle('is-on', b.dataset.dtab === key); });
+    app.querySelectorAll('[data-dpane]').forEach(function (p) { p.hidden = p.dataset.dpane !== key; });
+  }
+
+  /* 深链：#queue / #templates / #instance，二级用斜杠指定页签，如 #instance/console */
+  function route(raw) {
+    var parts = String(raw || '').split('/');
+    show(parts[0], true);
+    if (parts[0] === 'instance' && parts[1]) showDtab(parts[1]);
+  }
+  route(location.hash.slice(1));
+  window.addEventListener('hashchange', function () { route(location.hash.slice(1)); });
 
   app.addEventListener('click', function (e) {
     var go = e.target.closest('[data-go]');
@@ -748,6 +874,22 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
       var id = row.dataset.open;
       document.getElementById('inst-title').textContent = id + ' · ' + (row.querySelector('.uc-name small') ? row.querySelector('.uc-name small').textContent : '实例');
       show('instance');
+      return;
+    }
+
+    var biz = e.target.closest('[data-biztab]');
+    if (biz) {
+      var bkey = biz.dataset.biztab;
+      app.querySelectorAll('[data-biztabs] [data-biztab]').forEach(function (b) { b.classList.toggle('is-on', b.dataset.biztab === bkey); });
+      app.querySelectorAll('[data-bizpane]').forEach(function (p) { p.hidden = p.dataset.bizpane !== bkey; });
+      return;
+    }
+
+    var ro = e.target.closest('[data-ro]');
+    if (ro) {
+      ro.parentElement.querySelectorAll('button').forEach(function (b) { b.classList.toggle('is-on', b === ro); });
+      var note = document.getElementById('ro-note');
+      if (note) note.textContent = ro.dataset.ro === 'ro' ? '只读观察中：键盘输入不会送达容器' : '已接管：键盘输入会送达容器，学生端会看到接入提示';
       return;
     }
 
@@ -770,8 +912,8 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
 
     var dtab = e.target.closest('[data-dtab]');
     if (dtab) {
-      dtab.parentElement.querySelectorAll('.uc-tab').forEach(function (b) { b.classList.toggle('is-on', b === dtab); });
-      app.querySelectorAll('[data-dpane]').forEach(function (p) { p.hidden = p.dataset.dpane !== dtab.dataset.dtab; });
+      showDtab(dtab.dataset.dtab);
+      location.hash = 'instance/' + dtab.dataset.dtab;
       return;
     }
 
@@ -788,6 +930,21 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
       return;
     }
     if (e.target.closest('[data-del-cancel]')) { document.getElementById('del-modal').hidden = true; return; }
+
+    var delws = e.target.closest('[data-delws]');
+    if (delws) {
+      var wsIn = document.getElementById('ws-in');
+      document.getElementById('ws-name').textContent = delws.dataset.delws;
+      wsIn.value = '';
+      wsIn.dataset.expect = delws.dataset.delws;
+      document.getElementById('ws-ack').checked = false;
+      document.getElementById('ws-ok').disabled = true;
+      document.getElementById('ws-modal').hidden = false;
+      wsIn.focus();
+      return;
+    }
+    if (e.target.closest('[data-ws-cancel]')) { document.getElementById('ws-modal').hidden = true; return; }
+
     if (e.target.closest('[data-wnext]')) {
       var steps = app.querySelectorAll('[data-steps] li');
       var i = Array.prototype.findIndex.call(steps, function (l) { return l.classList.contains('is-on'); });
@@ -798,6 +955,17 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
     }
   });
 
+  var wsIn = document.getElementById('ws-in');
+  var wsAck = document.getElementById('ws-ack');
+  function syncWs() {
+    document.getElementById('ws-ok').disabled = !(wsIn.value === wsIn.dataset.expect && wsAck.checked);
+  }
+  wsIn.addEventListener('input', syncWs);
+  wsAck.addEventListener('change', syncWs);
+  document.getElementById('ws-ok').addEventListener('click', function () {
+    document.getElementById('ws-modal').hidden = true;
+  });
+
   document.getElementById('del-in').addEventListener('input', function () {
     document.getElementById('del-ok').disabled = this.value !== this.dataset.expect;
   });
@@ -806,7 +974,10 @@ body { background: #ececea; color: var(--p-ink); font-family: var(--font-text); 
     show('instances');
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') document.getElementById('del-modal').hidden = true;
+    if (e.key === 'Escape') {
+      document.getElementById('del-modal').hidden = true;
+      document.getElementById('ws-modal').hidden = true;
+    }
   });
 })();
 </script>
