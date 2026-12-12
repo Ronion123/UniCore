@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | **v1.2** |
+| 文档版本 | **v1.3** |
 | 状态 | **已批准，作为开发依据** |
 | 适用范围 | UniCore 全部开发工作（含 AI 智能体团队 Vibe Coding） |
 | 上位材料 | 《统一容器与虚拟化管理中心_现状梳理与下一步实施基线.md》v1.0 |
@@ -393,6 +393,7 @@ CREATING ──► RUNNING ⇄ STOPPING ──► STOPPED
    │           │  ▲                  │
    │           │  └── STARTING ◄─────┘
    │           ├──► PAUSED（仅支持 PAUSE 能力的运行时）
+   │           ├──► RESETTING ──► RUNNING（见 3.4.1）
    │           └──► FAILED（可从 FAILED 重试至 CREATING）
    └──► FAILED
 RUNNING/STOPPED/FAILED ──► DELETING ──► DELETED
@@ -402,6 +403,27 @@ RUNNING/STOPPED/FAILED ──► DELETING ──► DELETED
 - 状态迁移只能由 `InstanceService` 内的单一入口执行，且必须带乐观锁（`version` 列）。
 - `DELETING` / `DELETED` 为终态走向，不可回退。
 - 任何运行时返回的中间态，必须映射到本状态机，**不得透传底层原始状态字符串**。
+
+#### 3.4.1 重置（RESET）——实训场景的一等操作
+
+学生装错包、改坏配置、删错文件时，教师的第一个动作是「重置」。这不是实现细节，是产品能力。
+
+> **语义：重置 = 系统盘回到初始状态；Workspace 数据盘不动。**
+
+这条必须先定死，否则「重置」会变成顺手删掉学生作业的事故源。
+
+| 运行时 | 实现方式 | 数据盘 | 耗时 |
+|---|---|---|---|
+| Docker | 删除容器 → 用同一镜像重建 → 挂回同一 Workspace | 保留 | 秒级 |
+| Proxmox（有快照） | 回滚到基线快照 | `scsi1` 不动 | 秒级 |
+| Proxmox（无快照） | 销毁 → 从模板重新克隆 → 挂回原数据盘 | 保留 | 分钟级 |
+
+约束：
+- 模板必须声明 `allow_reset`，未声明的模板不提供重置入口。
+- 快照方案要求存储支持快照（qcow2 / LVM-thin / ZFS；**raw 格式不支持**）。
+- 无快照走重克隆时，模板卷必须仍然存在——与 §3.3 的模板卷保护是同一件事。
+- 重置要计入审计：发起人（业务用户）、平台凭证、耗时、是否走了快照。
+- 由于教师学生不登录本平台（§0.5 D2），重置由业务平台调用 `POST /instances/{id}/reset`。
 
 **Session**
 
@@ -474,6 +496,7 @@ class RuntimeCapability(str, Enum):
     RESTART = "restart"
     DELETE = "delete"
     PAUSE = "pause"
+    RESET = "reset"          # 系统盘回到初始态，Workspace 不动（§3.4.1）
     LOGS = "logs"
     TERMINAL = "terminal"        # 类 exec 的交互式 shell
     METRICS = "metrics"
@@ -784,7 +807,7 @@ POST   /templates/{id}/releases/{vid}/authorize   授权业务平台
 GET    /instances?status=&node_id=&session_id=
 POST   /instances                    管理员手工创建（返回 task + instance_no）
 GET    /instances/{id}
-POST   /instances/{id}/start|stop|restart|pause|resume
+POST   /instances/{id}/start|stop|restart|reset|pause|resume
 DELETE /instances/{id}?keep_workspace=true
 GET    /instances/{id}/logs?tail=200
 GET    /instances/{id}/metrics
@@ -1405,6 +1428,7 @@ security_defaults = dict(
 | 版本 | 日期 | 说明 |
 |---|---|---|
 | v1.0 | 2026-12-09 | 首次固化：融合六阶段产品路线、阶段 1 的 7 个子阶段、双运行时架构、RuntimeAdapter 契约、Harbor 两层架构、API 与安全规范、验收矩阵、Vibe Coding 约束 |
+| **v1.3** | 2026-12-12 | 吸收《自建云实训资源平台调研分析与建设方案》的增量：新增 §3.4.1 **重置（RESET）**（状态机、按运行时的三种实现、Workspace 不动、模板声明 `allow_reset`）；API 与能力枚举补 `reset`。其余对照与冲突见 design/0005 |
 | **v1.2** | 2026-12-10 | 明确 `192.168.23.249` / R740 为**本公司开发机（非交付目标）**且白天为现网峰值；§2.4 部署拓扑重写；新增门禁 G5（客户硬件确认清单）、G6（50 席压测窗口） |
 | **v1.1** | 2026-12-09 | 依据方向确认新增 **§0.5 已锁定决策 D1/D2/D3**：① 教学平台主线定为 `teachos`，`teaching_OS` 转为存量与参照；② 平台自建的远程连接（SSH 终端 / 桌面串流）定位为过渡参数，不进入 UniCore 建模；③ 重申 UniCore 为统一集成 Docker + 真实 VM 并统一调度的主产品。连带修订 §1.3（不负责清单）、A⑤（接入顺序改为 `teachos` 优先、以 Docker 模板环境为首场景）、§10.1 G3（关闭）、附录 B（Q2 关闭，新增 Q9） |
 
