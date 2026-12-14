@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 文档版本 | **v1.3** |
+| 文档版本 | **v1.4** |
 | 状态 | **已批准，作为开发依据** |
 | 适用范围 | UniCore 全部开发工作（含 AI 智能体团队 Vibe Coding） |
 | 上位材料 | 《统一容器与虚拟化管理中心_现状梳理与下一步实施基线.md》v1.0 |
@@ -236,10 +236,11 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 管理端前端 | React + TypeScript | 单一管理控制台 |
-| 后端 API | Python 3.11+ / FastAPI | 与控制面一致 |
+| 后端服务 | **Java 21 + Spring Boot 3.x** | ADR-0002 v3：由 teachos 的 Java 团队长期维护，全程 vibe coding |
+| Node Agent | **Java 21**（独立进程） | 与控制面同语言，减少运维面；仅持 Docker Socket |
 | 主数据库 | PostgreSQL 16 | 唯一权威数据源 |
 | 缓存 / 队列支撑 | Redis 7 | 缓存、幂等键、任务协调 |
-| 异步任务 | Celery（Redis broker） | 创建/拉取/删除等长任务 |
+| 异步任务 | **PG `FOR UPDATE SKIP LOCKED` + `@Scheduled` worker** | 不引入 MQ（ADR-0002 §7）；创建/拉取/删除等长任务 |
 | 容器运行时 | Docker Engine（API，经 Node Agent） | 阶段 1 |
 | 虚拟化底层 | Proxmox VE API | 阶段 3 |
 | 镜像仓库 | Harbor（Registry 抽象下的一个实现） | §5 |
@@ -282,12 +283,13 @@ unicore-platform/
 │   │   ├── services/           # node, image, registry, template, instance,
 │   │   │                       # session, workspace, task, scheduler, quota, audit
 │   │   ├── runtime/            # ★ Adapter 层
-│   │   │   ├── base.py         # RuntimeAdapter 抽象 + 能力声明
-│   │   │   ├── registry.py     # AdapterRegistry
+│   │   │   ├── RuntimeAdapter.java   # 抽象 + 能力声明
+│   │   │   ├── AdapterRegistry.java
 │   │   │   ├── docker/
 │   │   │   └── proxmox/        # 阶段 3
-│   │   └── workers/            # Celery tasks
-│   ├── migrations/             # Alembic
+│   │   │       └── ProxmoxAdapter.java
+│   │   └── worker/            # SKIP LOCKED 任务循环（@Scheduled）
+│   ├── db/migration/           # Flyway
 │   └── tests/
 ├── frontend/                   # React + TS
 ├── node-agent/                 # 独立进程，唯一持有 Docker Socket
@@ -469,7 +471,7 @@ DRAFT ──► TESTING ──► PUBLISHED ──► DISABLED
 
 ### 3.6 迁移策略
 
-- Alembic 单向迁移，禁止 `downgrade` 用于生产。
+- Flyway 单向迁移（`V{n}__*.sql`），禁止写 undo 迁移用于生产；回滚只走备份恢复。
 - 每次迁移必须附：变更说明、影响表、回滚预案（备份恢复口径）。
 - **阶段 1 结束前，数据模型必须已经包含 `runtime_type`、`required_capabilities`、`image_import_task`、`workspace_mount` 四张/列**，即使功能未实现。
 
@@ -487,17 +489,14 @@ DRAFT ──► TESTING ──► PUBLISHED ──► DISABLED
 
 ### 4.2 接口定义
 
-```python
-# backend/app/runtime/base.py
-
-class RuntimeCapability(str, Enum):
-    START = "start"
-    STOP = "stop"
-    RESTART = "restart"
-    DELETE = "delete"
-    PAUSE = "pause"
-    RESET = "reset"          # 系统盘回到初始态，Workspace 不动（§3.4.1）
-    LOGS = "logs"
+```java
+// backend/src/main/java/.../runtime/RuntimeCapability.java
+public enum RuntimeCapability {
+    START, STOP, RESTART, DELETE,
+    PAUSE,                    // 仅支持 PAUSE 能力的运行时
+    RESET,                    // 系统盘回到初始态，Workspace 不动（§3.4.1）
+    LOGS, METRICS, TERMINAL, SNAPSHOT, CONSOLE, IMAGE
+}
     TERMINAL = "terminal"        # 类 exec 的交互式 shell
     METRICS = "metrics"
     SNAPSHOT = "snapshot"
@@ -550,10 +549,20 @@ class RuntimeAdapter(abc.ABC):
     async def remove_image(self, node, ref: ImageRef) -> None: ...
 ```
 
-```python
-# AdapterRegistry
-ADAPTERS = {DockerAdapter.runtime_type: DockerAdapter, ...}
-def get_adapter(runtime_type: str) -> RuntimeAdapter: ...
+```java
+// AdapterRegistry：Spring 注入所有 RuntimeAdapter，按 runtimeType 索引
+@Component
+public class AdapterRegistry {
+    private final Map<String, RuntimeAdapter> byType;
+    public AdapterRegistry(List<RuntimeAdapter> all) {
+        this.byType = all.stream().collect(toMap(RuntimeAdapter::runtimeType, identity()));
+    }
+    public RuntimeAdapter get(String runtimeType) {
+        var a = byType.get(runtimeType);
+        if (a == null) throw new UnsupportedCapabilityException("UC-4221", runtimeType);
+        return a;
+    }
+}
 ```
 
 ### 4.3 能力矩阵（必须如实声明）
@@ -573,17 +582,14 @@ def get_adapter(runtime_type: str) -> RuntimeAdapter: ...
 
 ### 4.4 统一配置与资源规格映射
 
-```python
-class ResourceSpec(BaseModel):
-    cpu_cores: float          # 请求量（调度记账用）
-    memory_mb: int
-    disk_gb: int | None = None
-    gpu: GpuSpec | None = None   # A⑥
+```java
+public record ResourceSpec(double cpuCores, int memoryMb, Integer diskGb, GpuSpec gpu) {}
+// cpuCores: 请求量（调度记账用）；gpu: A⑥
 
-class RuntimeSpec(BaseModel):
-    runtime_type: str
-    image: ImageRef                 # registry/project/repo@digest
-    resource_request: ResourceSpec  # requests：调度按它算
+public record RuntimeSpec(
+    String runtimeType,
+    ImageRef image,           // registry/project/repo@sha256:...
+    ResourceSpec resourceRequest,   // requests：调度按它算
     resource_limit: ResourceSpec    # limits：容器实际硬限
     env: dict[str, str] = {}
     command: list[str] | None = None
@@ -605,11 +611,12 @@ class RuntimeSpec(BaseModel):
 
 ### 4.5 错误分类
 
-```python
-class RuntimeError(Exception):
-    code: str          # UC-xxxx
-    retryable: bool
-    category: Literal["node", "runtime", "image", "resource", "policy", "unknown"]
+```java
+public class RuntimeException extends RuntimeException {
+    private final String code;        // UC-xxxx
+    private final boolean retryable;
+    private final ErrorCategory category;  // NODE / RUNTIME / IMAGE / RESOURCE / POLICY / UNKNOWN
+}
 ```
 
 | 类别 | 示例 | 可重试 |
@@ -655,17 +662,18 @@ Adapter 不得把底层原始错误字符串直接抛给业务平台；必须映
 
 ### 5.2 Registry 抽象
 
-```python
-class RegistryAdapter(abc.ABC):
-    registry_type: ClassVar[str]
+```java
+public interface RegistryAdapter {
+    String registryType();
 
-    async def verify(self, cfg: RegistryConfig) -> RegistryHealth: ...
-    async def list_projects(self, cfg) -> list[Project]: ...
-    async def list_repositories(self, cfg, project: str) -> list[Repository]: ...
-    async def list_artifacts(self, cfg, project: str, repo: str) -> list[Artifact]:
-        """返回 tag + digest + size + arch + 扫描状态"""
-    async def get_scan_summary(self, cfg, project, repo, digest) -> ScanSummary: ...
-    async def ensure_pull_credential(self, cfg, project, repo) -> PullCredential: ...
+    RegistryHealth verify(RegistryConfig cfg);
+    List<Project> listProjects(RegistryConfig cfg);
+    List<Repository> listRepositories(RegistryConfig cfg, String project);
+    /** 返回 tag + digest + size + arch + 扫描状态 */
+    List<Artifact> listArtifacts(RegistryConfig cfg, String project, String repo);
+    ScanSummary getScanSummary(RegistryConfig cfg, String project, String repo, String digest);
+    PullCredential ensurePullCredential(RegistryConfig cfg, String project, String repo);
+}
 ```
 
 Harbor 实现走 **Harbor v2.0 REST API**（`/api/v2.0/projects`、`/repositories`、`/artifacts`）与 **OCI Registry API**；机器人账户用于节点拉取，**不使用管理员账号分发**。
@@ -939,17 +947,18 @@ X-Request-Id: <原请求 ID>
 
 ### 7.4 容器隔离硬要求（DockerAdapter 必须默认满足）
 
-```python
-# 默认安全基线，不可通过模板关闭
-security_defaults = dict(
-    privileged=False,
-    read_only_rootfs=False,          # 由模板声明，需审批
-    network_mode="bridge",           # 禁止 host
-    pid_mode=None,                   # 禁止 host
-    ipc_mode="private",
-    cap_drop=["ALL"],
-    cap_add=[],                      # 由模板按需最小集申请
-    security_opt=["no-new-privileges"],
+```java
+// 默认安全基线，不可通过模板关闭
+public record ContainerSecurityDefaults(
+    boolean privileged,            // 恒为 false
+    boolean readOnlyRootfs,        // 由模板声明，需审批
+    String networkMode,            // 恒为 "bridge"，禁止 host
+    String pidMode,                // 恒为 null，禁止 host
+    String ipcMode,                // 恒为 "private"
+    List<String> capDrop,          // 恒为 ["ALL"]
+    List<String> capAdd,           // 由模板按需最小集申请
+    List<String> securityOpt       // 恒含 "no-new-privileges"
+) {
     pids_limit=512,
     user="1000:1000",                # 非 root
 )
@@ -1268,9 +1277,10 @@ security_defaults = dict(
 
 ### 9.3 代码规范
 
-- Python 3.11+，`ruff` + `mypy`（strict 于 `runtime/`、`services/`、`domain/`）。
-- 所有对外请求/响应使用 Pydantic 模型，禁止裸 `dict` 出入 API 层。
-- 所有 DB 变更走 Alembic；禁止手改生产表。
+- Java 21，统一 `spotless` + `checkstyle`；`runtime/`、`service/`、`domain/` 三个包必须全量编译通过才允许提交。
+- 所有对外请求/响应使用 **显式 DTO**（record 或 final class），禁止 `Map<String,Object>` 出入 API 层。
+- 所有 DB 变更走 Flyway；禁止手改生产表。
+- **AI 生成的代码必须以"编译 + 契约测试"作为最低验收门槛**：无测试的新逻辑不算完成。
 - 每个 Service 方法必须有明确的事务边界；跨实体写操作必须单事务。
 - 状态迁移必须经单一入口 + 乐观锁。
 - 时间只存 UTC；展示层转本地。
@@ -1433,6 +1443,7 @@ security_defaults = dict(
 | 版本 | 日期 | 说明 |
 |---|---|---|
 | v1.0 | 2026-12-09 | 首次固化：融合六阶段产品路线、阶段 1 的 7 个子阶段、双运行时架构、RuntimeAdapter 契约、Harbor 两层架构、API 与安全规范、验收矩阵、Vibe Coding 约束 |
+| **v1.4** | 2026-12-14 | 按 ADR-0002 v3 切换后端栈为 **Java 21 + Spring Boot**：技术栈表、目录树、迁移（Alembic→Flyway）、代码规范与 §4 契约示意代码全部改写；异步任务改为 PG SKIP LOCKED + `@Scheduled`，不引入 MQ |
 | **v1.3** | 2026-12-12 | 吸收《自建云实训资源平台调研分析与建设方案》的增量：新增 §3.4.1 **重置（RESET）**（状态机、按运行时的三种实现、Workspace 不动、模板声明 `allow_reset`）；API 与能力枚举补 `reset`。其余对照与冲突见 design/0005 |
 | **v1.2** | 2026-12-10 | 明确 `192.168.23.249` / R740 为**本公司开发机（非交付目标）**且白天为现网峰值；§2.4 部署拓扑重写；新增门禁 G5（客户硬件确认清单）、G6（50 席压测窗口） |
 | **v1.1** | 2026-12-09 | 依据方向确认新增 **§0.5 已锁定决策 D1/D2/D3**：① 教学平台主线定为 `teachos`，`teaching_OS` 转为存量与参照；② 平台自建的远程连接（SSH 终端 / 桌面串流）定位为过渡参数，不进入 UniCore 建模；③ 重申 UniCore 为统一集成 Docker + 真实 VM 并统一调度的主产品。连带修订 §1.3（不负责清单）、A⑤（接入顺序改为 `teachos` 优先、以 Docker 模板环境为首场景）、§10.1 G3（关闭）、附录 B（Q2 关闭，新增 Q9） |

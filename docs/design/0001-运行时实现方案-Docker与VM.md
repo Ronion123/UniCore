@@ -121,25 +121,26 @@
 - 没有 `workspace_mount` 中间表 → 一个 Workspace 被两个实例同时挂载，数据互相覆盖（`teaching_OS` 第一代就踩过：`lab-data-{userId}-{courseId}` 不含 lessonId，同课程两个课时并发挂同一卷）；
 - Session 和 Instance 做成一张表 → 多实例场景直接推倒。
 
-### 2.2 · 0.5 `runtime/base.py` —— 定"怎么操作东西"
+### 2.2 · 0.5 `runtime/RuntimeAdapter.java` —— 定"怎么操作东西"
 
 **它物理上是什么**
 
 不是一份设计文档，是**能跑的代码**：
 
-```python
-# 抽象基类
-class RuntimeAdapter(ABC):
-    runtime_type: ClassVar[str]
-    @classmethod
-    def capabilities(cls) -> frozenset[RuntimeCapability]: ...
-    async def probe(self, node) -> NodeProbe: ...
-    async def create_instance(self, node, spec) -> RuntimeHandle: ...
-    async def start_instance / stop_instance / restart_instance / delete_instance(...)
-    async def get_instance_status / get_instance_metrics(...)
+```java
+public interface RuntimeAdapter {
+    String runtimeType();
+    Set<RuntimeCapability> capabilities();          // 如实声明，未声明即不可调用
 
-# 能力枚举
-class RuntimeCapability(str, Enum):
+    NodeProbe probe(NodeRef node);
+    RuntimeHandle createInstance(NodeRef node, RuntimeSpec spec);
+    void startInstance / stopInstance / restartInstance / deleteInstance(...);
+    InstanceStatus getInstanceStatus(...);
+    InstanceMetrics getInstanceMetrics(...);
+}
+
+// 能力枚举
+public enum RuntimeCapability {
     START, STOP, RESTART, DELETE, PAUSE,
     LOGS, TERMINAL, METRICS, SNAPSHOT, CONSOLE,
     IMAGE_PULL, IMAGE_LIST, IMAGE_REMOVE
@@ -198,7 +199,7 @@ def get_adapter(runtime_type) -> RuntimeAdapter
 | `contracts/admin.openapi.yaml` | 管理端前端（生成 TS 客户端） | ~45 |
 | `contracts/platform.openapi.yaml` | 4 个业务平台（生成各自语言的客户端） | ~10 |
 
-加一个 CI 检查：`routes.json`（FastAPI 实际路由导出）与契约做 diff，不一致就 fail。
+加一个 CI 检查：用 **springdoc 导出实际路由**（`/v3/api-docs`）与契约做 diff，不一致就 fail。
 
 **评审时要回答的 4 个问题**
 
