@@ -958,13 +958,12 @@ edu_training_access_log  进入记录（审计用）
 
 | 本文机制 | 可直接参考的现成实现 |
 |---|---|
+> **2026-12-14**：`lab-engine` 与 Java 退役资产不再作为参考（见基线 §A.2 / ADR-0003）。本表只保留仍有效的参考来源。
+
 | Agent 心跳与自注册 | `embodied-sim-platform/app/app/runtime_agent/heartbeat.py`、`runtime_nodes.py` |
 | 调度：SKIP LOCKED 领取 + 打分 | `runtime_scheduler.py` |
 | 配额与并发上限 | `runtime_quota.py` |
 | 容器幂等复用（`simrt-{sid}`） | `runtime_agent/service.py`（`REUSABLE_CONTAINER_STATUSES`） |
 | 访问票据（HMAC + TTL） | `runtime_security.py` |
-| Harbor 读同步 | `teaching_OS/lab-engine/internal/service/harbor.go` |
-| 镜像导入异步任务 | `lab-engine/internal/service/image.go` + `migrations/002_image_import_task.sql` |
-| RS256 验签中间件 | `lab-engine/internal/httpapi/middleware/middleware.go` |
-| KubeVirt VM 生命周期（如未来走 K8s） | `lab-engine/internal/engine/kubevirt.go` |
+
 | 隔离策略（Landlock + seccomp） | `agent-development-platform/dify-agent-runtime/internal/landlock/` |
