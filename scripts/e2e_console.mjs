@@ -148,6 +148,15 @@ async function cleanupE2E() {
       await api(`/api/admin/v1/runtime/platforms/${p.id}`, { method: 'DELETE' });
     }
   } catch { /* best effort */ }
+  try {
+    const imgs = (await api('/api/admin/v1/runtime/images')).items || [];
+    for (const img of imgs.filter((x) => (x.name || '').includes('控制台 E2E'))) {
+      for (const v of img.versions || []) {
+        if (v.status === 'published') await api(`/api/admin/v1/runtime/versions/${v.id}/disable`, { method: 'POST' });
+      }
+      await api(`/api/admin/v1/runtime/images/${img.id}`, { method: 'DELETE' });
+    }
+  } catch { /* best effort */ }
 }
 
 async function openPanelFor(text) {
@@ -481,7 +490,115 @@ try {
   const platRowGone = await evalJs(`!document.getElementById('view').innerText.includes('${E2E_PLATFORM}')`);
   check('平台：列表刷新后行消失', platRowGone, '');
 
-  // ---------- 7. 控制台报错 ----------
+  // ---------- 7. 镜像表单 ----------
+  await evalJs(`document.querySelector('.uc-nav[data-go="images"]').click()`);
+  await waitFor(`document.querySelector('[data-act="new-image"]')`, 10000, '镜像页');
+  await evalJs(`document.querySelector('.uc-head__act [data-act="new-image"]').click()`);
+  await waitFor(`!document.getElementById('img-modal').hidden`, 5000, '登记镜像弹窗');
+  await evalJs(`(() => {
+    document.getElementById('img-name').value = '控制台 E2E 镜像';
+    document.getElementById('img-desc').value = '由 e2e_console.mjs 创建';
+    document.getElementById('img-baseos').value = 'ubuntu-22.04';
+    document.getElementById('img-desktop').value = 'kasmvnc';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="img-submit"]').click()`);
+  await waitFor(`document.getElementById('img-modal').hidden`, 10000, '镜像创建后关闭');
+  await waitFor(`Array.from(document.querySelectorAll('.uc-panel')).some((p) => p.textContent.includes('控制台 E2E 镜像'))`, 10000, '镜像面板出现');
+  const imgApi = (await api('/api/admin/v1/runtime/images')).items.find((x) => x.name === '控制台 E2E 镜像');
+  check('镜像：登记镜像成功', !!imgApi && imgApi.status === 'draft' && imgApi.desktop === 'kasmvnc', imgApi ? imgApi.id.slice(0, 8) : '');
+
+  // 编辑镜像
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像'));
+    panel.querySelector('[data-act="edit-image"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('img-modal').hidden`, 5000, '编辑镜像弹窗');
+  const editPrefill = await evalJs(`document.getElementById('img-name').value`);
+  check('镜像：编辑弹窗回填名称', editPrefill === '控制台 E2E 镜像', editPrefill);
+  await evalJs(`(() => {
+    document.getElementById('img-name').value = '控制台 E2E 镜像（改）';
+    document.getElementById('img-desc').value = '改名后的描述';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="img-submit"]').click()`);
+  await waitUntil(async () => {
+    const imgs = (await api('/api/admin/v1/runtime/images')).items;
+    return imgs.some((x) => x.name === '控制台 E2E 镜像（改）') && !imgs.some((x) => x.name === '控制台 E2E 镜像');
+  }, 10000, '镜像编辑保存');
+  check('镜像：编辑镜像名称/描述', true, '');
+
+  // 新增版本
+  await waitFor(`Array.from(document.querySelectorAll('.uc-panel')).some((p) => p.textContent.includes('控制台 E2E 镜像（改）'))`, 10000, '改名后面板');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    panel.querySelector('[data-act="open-imgver"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('imgver-modal').hidden`, 5000, '新增镜像版本弹窗');
+  await evalJs(`(() => {
+    document.getElementById('imgver-version').value = '1.0.0';
+    document.getElementById('imgver-ref').value = 'alpine:latest';
+    document.getElementById('imgver-digest').value = 'sha256:console-e2e';
+    document.getElementById('imgver-size').value = '0.5';
+    document.getElementById('imgver-os').value = 'alpine 3.20';
+    document.getElementById('imgver-user').value = 'kasm-user';
+    document.getElementById('imgver-notes').value = 'console e2e';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="imgver-submit"]').click()`);
+  await waitFor(`document.getElementById('imgver-modal').hidden`, 10000, '版本创建后关闭');
+  await waitUntil(async () => {
+    const imgs = (await api('/api/admin/v1/runtime/images')).items;
+    const img = imgs.find((x) => x.name === '控制台 E2E 镜像（改）');
+    return img && img.versions?.some((v) => v.version === '1.0.0' && v.status === 'draft' && v.image_ref === 'alpine:latest' && v.size_bytes === 500000000);
+  }, 10000, '镜像版本创建');
+  check('镜像：新增版本成功（草稿 / 大小换算 / 元数据）', true, '1.0.0');
+
+  // 发布版本
+  await waitFor(`Array.from(document.querySelectorAll('.uc-panel')).some((p) => p.textContent.includes('控制台 E2E 镜像（改）'))`, 10000, '镜像面板刷新');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    panel.querySelector('[data-act="publish-version"]').click();
+  })()`);
+  await waitUntil(async () => {
+    const img = (await api('/api/admin/v1/runtime/images')).items.find((x) => x.name === '控制台 E2E 镜像（改）');
+    return img?.status === 'published' && img.versions?.some((v) => v.status === 'published');
+  }, 12000, '发布镜像版本');
+  check('镜像：发布版本成功', true, 'published');
+
+  // 停用版本（取消发布后才能删除镜像）
+  await waitFor(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    return !!(panel && panel.querySelector('[data-act="disable-version"]'));
+  })()`, 10000, '停用按钮出现');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    panel.querySelector('[data-act="disable-version"]').click();
+  })()`);
+  await waitUntil(async () => {
+    const img = (await api('/api/admin/v1/runtime/images')).items.find((x) => x.name === '控制台 E2E 镜像（改）');
+    return img && img.versions?.every((v) => v.status !== 'published');
+  }, 10000, '停用镜像版本');
+  check('镜像：停用版本成功', true, '');
+
+  // 删除镜像
+  await waitFor(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    return !!(panel && panel.querySelector('[data-act="delete-image"]'));
+  })()`, 10000, '删除镜像按钮出现');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    panel.querySelector('[data-act="delete-image"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '删除镜像确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const imgs = (await api('/api/admin/v1/runtime/images')).items;
+    return !imgs.some((x) => x.name.includes('控制台 E2E'));
+  }, 10000, '删除镜像');
+  check('镜像：删除镜像', true, '');
+  await sleep(400);
+  const imgGone = await evalJs(`!document.getElementById('view').innerText.includes('控制台 E2E')`);
+  check('镜像：列表刷新后行消失', imgGone, '');
+
+  // ---------- 8. 控制台报错 ----------
   check('浏览器无 JS 异常 / console error', errors.length === 0, errors.slice(0, 2).join(' | '));
 } catch (err) {
   fail++;

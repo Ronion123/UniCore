@@ -249,6 +249,52 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   </div>
 </div>
 
+<!-- 登记 / 编辑镜像 -->
+<div class="live-modal" id="img-modal" hidden>
+  <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="img-h">
+    <h3 id="img-h">登记镜像</h3>
+    <p id="img-sub">镜像只描述「跑什么」；版本里的 image_ref 与 digest 才是实际拉取内容。</p>
+    <div class="uc-field"><label for="img-name">镜像名称</label><input id="img-name" placeholder="Ubuntu 桌面实训" maxlength="120"></div>
+    <div class="uc-field"><label for="img-desc">描述（可选）</label><input id="img-desc" placeholder="给管理员看的说明" maxlength="300"></div>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="img-baseos">基础系统（可选）</label><input id="img-baseos" placeholder="ubuntu-22.04" maxlength="64" spellcheck="false"></div>
+      <div class="uc-field"><label for="img-desktop">桌面类型（可选）</label><select id="img-desktop"><option value="">无桌面</option><option value="kasmvnc">KasmVNC</option><option value="x11vnc">x11vnc</option><option value="tigervnc">TigerVNC</option></select></div>
+    </div>
+    <div class="uc-field"><label>运行时类型</label><input id="img-runtime" value="docker" disabled></div>
+    <div class="live-err" id="img-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn" data-act="img-cancel" type="button">取消</button>
+      <button class="uc-btn uc-btn--pri" data-act="img-submit" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新增镜像版本 -->
+<div class="live-modal" id="imgver-modal" hidden>
+  <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="imgver-h">
+    <h3 id="imgver-h">新增镜像版本</h3>
+    <p id="imgver-sub"></p>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="imgver-version">版本号</label><input id="imgver-version" placeholder="1.0.0" spellcheck="false" autocomplete="off"></div>
+      <div class="uc-field"><label for="imgver-size">大小（GB，可选）</label><input id="imgver-size" type="number" min="0" step="0.1" placeholder="12.4"></div>
+    </div>
+    <div class="uc-field"><label for="imgver-ref">镜像引用 image_ref（必填）</label><input id="imgver-ref" placeholder="harbor.example.com/unicore/ubuntu-desktop:22.04" spellcheck="false" autocomplete="off"></div>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="imgver-digest">digest（可选，发布时固定）</label><input id="imgver-digest" placeholder="sha256:..." spellcheck="false" autocomplete="off"></div>
+      <div class="uc-field"><label for="imgver-os">系统版本（可选）</label><input id="imgver-os" placeholder="ubuntu 22.04" maxlength="120"></div>
+    </div>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="imgver-user">桌面用户（可选）</label><input id="imgver-user" placeholder="kasm-user" maxlength="40" spellcheck="false"></div>
+      <div class="uc-field"><label for="imgver-notes">备注（可选）</label><input id="imgver-notes" placeholder="例如：预装 ROS2 Humble" maxlength="300"></div>
+    </div>
+    <div class="live-err" id="imgver-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn" data-act="imgver-cancel" type="button">取消</button>
+      <button class="uc-btn uc-btn--pri" data-act="imgver-submit" type="button">创建版本</button>
+    </div>
+  </div>
+</div>
+
 <!-- 通用确认 -->
 <div class="live-modal" id="confirm-modal" hidden>
   <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-h">
@@ -304,7 +350,9 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     _confirm: null,
     _relTpl: null,
     _authTpl: null,
-    _platId: null
+    _platId: null,
+    _imgEdit: null,
+    _imgVer: null
   };
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
@@ -322,6 +370,13 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
+  }
+  function fmtSize(bytes) {
+    if (!bytes) return '—';
+    if (bytes >= 1e9) return (Math.round(bytes / 1e9 * 10) / 10) + ' GB';
+    if (bytes >= 1e6) return Math.round(bytes / 1e6) + ' MB';
+    if (bytes >= 1e3) return Math.round(bytes / 1e3) + ' KB';
+    return bytes + ' B';
   }
   function fmtTime(iso) {
     if (!iso) return '—';
@@ -623,19 +678,30 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
 
   function viewImages() {
     var rows = state.images.map(function (img) {
+      var hasPublished = (img.versions || []).some(function (v) { return v.status === 'published'; });
       var vs = (img.versions || []).map(function (v) {
         var acts = '';
         if (v.status === 'draft') acts = '<button class="uc-btn uc-btn--sm" data-act="publish-version" data-id="' + esc(v.id) + '" type="button">发布</button>';
         else if (v.status === 'published') acts = '<button class="uc-btn uc-btn--sm" data-act="disable-version" data-id="' + esc(v.id) + '" type="button">停用</button>';
         return '<tr class="is-static"><td><span class="uc-mono">v' + esc(v.version) + '</span></td><td>' + stChip(v.status) + '</td><td><span class="uc-mono">' + esc(v.image_ref) + '</span></td>' +
-          '<td><span class="uc-mono">' + esc(v.digest || '—') + '</span></td><td><span class="uc-mono">' + esc(v.size_bytes ? (Math.round(v.size_bytes / 1e9) + ' GB') : '—') + '</span></td><td class="act">' + acts + '</td></tr>';
+          '<td><span class="uc-mono">' + esc(v.digest || '—') + '</span></td><td><span class="uc-mono">' + esc(fmtSize(v.size_bytes)) + '</span></td>' +
+          '<td><span class="live-mono">' + esc(v.notes || '—') + '</span></td><td class="act">' + acts + '</td></tr>';
       }).join('');
-      return '<div class="uc-panel" style="margin-bottom:12px"><div class="uc-panel__hd"><h2>' + esc(img.name) + '</h2>' + stChip(img.status) +
-        '<span class="uc-spacer"></span><span class="live-mono">' + esc(img.runtime_type) + ' · ' + esc(img.base_os || '') + '</span></div>' +
-        '<table class="uc-table"><thead><tr><th>版本</th><th>状态</th><th>镜像引用</th><th>digest</th><th>大小</th><th></th></tr></thead><tbody>' + (vs || '<tr><td colspan="6"><div class="live-empty-hint">暂无版本</div></td></tr>') + '</tbody></table></div>';
+      return '<div class="uc-panel" style="margin-bottom:12px">' +
+        '<div class="uc-panel__hd"><h2>' + esc(img.name) + '</h2>' + stChip(img.status) +
+        '<span class="uc-spacer"></span>' +
+        '<button class="uc-btn uc-btn--sm" data-act="edit-image" data-id="' + esc(img.id) + '" type="button">编辑</button>' +
+        '<button class="uc-btn uc-btn--sm" data-act="open-imgver" data-id="' + esc(img.id) + '" type="button">新增版本</button>' +
+        (hasPublished ? '' : '<button class="uc-btn uc-btn--sm uc-btn--danger" data-act="delete-image" data-id="' + esc(img.id) + '" data-name="' + esc(img.name) + '" type="button">删除</button>') +
+        '</div>' +
+        (img.description || img.base_os || img.desktop ? '<p class="uc-hint" style="padding:9px 13px 0;margin:0">' +
+          esc([img.description, img.base_os, img.desktop ? '桌面 ' + img.desktop : ''].filter(Boolean).join(' · ')) + '</p>' : '') +
+        '<table class="uc-table"><thead><tr><th>版本</th><th>状态</th><th>镜像引用</th><th>digest</th><th>大小</th><th>备注</th><th></th></tr></thead><tbody>' +
+        (vs || '<tr><td colspan="7"><div class="live-empty-hint">暂无版本，点右上「新增版本」</div></td></tr>') + '</tbody></table></div>';
     }).join('');
-    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>镜像</h1><p>镜像与版本（digest 固定）。可在此发布/停用版本；登记镜像与新增版本暂用 Swagger 或管理端 API（表单下一步补）。</p></div></div>' +
-      (rows || '<div class="uc-panel"><div class="uc-empty"><b>还没有镜像</b><p>用管理端 API 登记镜像与版本。</p></div></div>') + '</div>';
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>镜像</h1><p>镜像与版本：版本里的 image_ref 与 digest 才是实际拉取内容；发布后固定，供模板版本选用。</p></div>' +
+      '<div class="uc-head__act"><button class="uc-btn uc-btn--pri" data-act="new-image" type="button">登记镜像</button></div></div>' +
+      (rows || '<div class="uc-panel"><div class="uc-empty"><b>还没有镜像</b><p>先登记镜像，再新增并发布版本，模板版本就能选用了。</p><button class="uc-btn uc-btn--pri" data-act="new-image" type="button" style="margin-top:4px">登记镜像</button></div></div>') + '</div>';
   }
 
   function viewPlatforms() {
@@ -886,6 +952,85 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     }, '删除模板');
   }
 
+  // ---------- 镜像表单 ----------
+  function openImgModal(image) {
+    state._imgEdit = image ? image.id : null;
+    $('#img-h').textContent = image ? '编辑镜像' : '登记镜像';
+    $('#img-sub').textContent = image
+      ? ('镜像 ' + image.name + '：修改名称 / 描述 / 基础系统 / 桌面类型；版本内容在版本里维护。')
+      : '镜像只描述「跑什么」；版本里的 image_ref 与 digest 才是实际拉取内容。';
+    $('#img-name').value = image ? image.name : '';
+    $('#img-desc').value = image && image.description ? image.description : '';
+    $('#img-baseos').value = image && image.base_os ? image.base_os : '';
+    $('#img-desktop').value = image && image.desktop ? image.desktop : '';
+    $('#img-runtime').value = image ? image.runtime_type : 'docker';
+    showErr('#img-err', '');
+    $('#img-modal').hidden = false;
+    $('#img-name').focus();
+  }
+  function submitImg() {
+    var name = $('#img-name').value.trim();
+    if (!name) { showErr('#img-err', '请填写镜像名称'); return; }
+    var body = {
+      name: name,
+      description: $('#img-desc').value.trim() || null,
+      base_os: $('#img-baseos').value.trim() || null,
+      desktop: $('#img-desktop').value || null
+    };
+    var editId = state._imgEdit;
+    var req = editId
+      ? api('/api/admin/v1/runtime/images/' + encodeURIComponent(editId), { method: 'PATCH', body: body })
+      : api('/api/admin/v1/runtime/images', { method: 'POST', body: body });
+    req.then(function () {
+      $('#img-modal').hidden = true;
+      toast(editId ? '已保存镜像' : '已登记镜像 ' + name);
+      load();
+    }).catch(function (e) { showErr('#img-err', e.message || '保存失败'); });
+  }
+  function openImgVerModal(imageId) {
+    var img = state.images.filter(function (x) { return x.id === imageId; })[0];
+    if (!img) return;
+    state._imgVer = imageId;
+    $('#imgver-h').textContent = '新增镜像版本';
+    $('#imgver-sub').textContent = '镜像 ' + img.name + '：创建草稿版本，确认后点「发布」；发布后版本不可修改。';
+    ['#imgver-version', '#imgver-ref', '#imgver-digest', '#imgver-size', '#imgver-os', '#imgver-user', '#imgver-notes'].forEach(function (id) { $(id).value = ''; });
+    showErr('#imgver-err', '');
+    $('#imgver-modal').hidden = false;
+    $('#imgver-version').focus();
+  }
+  function submitImgVer() {
+    var imgId = state._imgVer;
+    if (!imgId) return;
+    var version = $('#imgver-version').value.trim();
+    var ref = $('#imgver-ref').value.trim();
+    if (!version) { showErr('#imgver-err', '请填写版本号'); return; }
+    if (!ref) { showErr('#imgver-err', '请填写镜像引用 image_ref'); return; }
+    var sizeGb = parseFloat($('#imgver-size').value);
+    var sizeBytes = isNaN(sizeGb) || sizeGb < 0 ? 0 : Math.round(sizeGb * 1e9);
+    api('/api/admin/v1/runtime/images/' + encodeURIComponent(imgId) + '/versions', {
+      method: 'POST',
+      body: {
+        version: version, image_ref: ref,
+        digest: $('#imgver-digest').value.trim() || null,
+        size_bytes: sizeBytes,
+        os_release: $('#imgver-os').value.trim() || null,
+        desktop_user: $('#imgver-user').value.trim() || null,
+        notes: $('#imgver-notes').value.trim() || null
+      }
+    }).then(function () {
+      $('#imgver-modal').hidden = true;
+      toast('已创建镜像版本 v' + version + '（草稿），记得点「发布」');
+      load();
+    }).catch(function (e) { showErr('#imgver-err', e.message || '创建失败'); });
+  }
+  function deleteImage(imgId, name) {
+    openConfirm('删除镜像', '删除镜像 ' + name + ' 及其所有草稿/已停用版本。只有不存在已发布版本的镜像可删除。', function () {
+      api('/api/admin/v1/runtime/images/' + encodeURIComponent(imgId), { method: 'DELETE' })
+        .then(function () { toast('已删除镜像 ' + name); load(); })
+        .catch(function (e) { toast(e.message || '删除失败', true); });
+    }, '删除镜像');
+  }
+
   // ---------- 平台表单 ----------
   function openPlatModal() {
     $('#pnew-code').value = ''; $('#pnew-name').value = ''; $('#pnew-callback').value = '';
@@ -1100,6 +1245,16 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
         api('/api/admin/v1/runtime/releases/' + encodeURIComponent(id) + '/disable', { method: 'POST' })
           .then(function () { toast('已停用版本'); load(); }).catch(function (e) { toast(e.message || '停用失败', true); });
         return;
+      case 'new-image': openImgModal(null); return;
+      case 'edit-image':
+        openImgModal(state.images.filter(function (x) { return x.id === id; })[0] || null);
+        return;
+      case 'img-cancel': $('#img-modal').hidden = true; return;
+      case 'img-submit': submitImg(); return;
+      case 'open-imgver': openImgVerModal(id); return;
+      case 'imgver-cancel': $('#imgver-modal').hidden = true; return;
+      case 'imgver-submit': submitImgVer(); return;
+      case 'delete-image': deleteImage(id, el.dataset.name); return;
       case 'publish-version':
         api('/api/admin/v1/runtime/versions/' + encodeURIComponent(id) + '/publish', { method: 'POST' })
           .then(function () { toast('已发布镜像版本'); load(); }).catch(function (e) { toast(e.message || '发布失败', true); });
@@ -1204,6 +1359,15 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     if (kind === 'new') { loadTemplates().then(openNew).catch(function () {}); return; }
     if (kind === 'tpl') { openTplModal(); return; }
     if (kind === 'plat') { openPlatModal(); return; }
+    if (kind === 'image') { openImgModal(null); return; }
+    if (kind === 'imgver' || kind === 'edit-image') {
+      loadImages().then(function () {
+        var img = platParam ? state.images.filter(function (x) { return x.id === platParam || x.name === platParam; })[0] : state.images[0];
+        if (!img) { toast('没有可用镜像', true); return; }
+        if (kind === 'imgver') openImgVerModal(img.id); else openImgModal(img);
+      }).catch(function () {});
+      return;
+    }
     if (kind === 'rel' || kind === 'auth') {
       loadTemplates().then(function () {
         var t = tplParam ? state.templates.filter(function (x) { return x.id === tplParam || x.code === tplParam; })[0] : state.templates[0];

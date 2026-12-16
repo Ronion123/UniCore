@@ -41,18 +41,19 @@ python -m http.server 18080 --bind 127.0.0.1 --directory prototype
 
 支持的深链参数：`view=overview|instances|detail|templates|images|platforms|nodes|events`、
 `session=S20261216-0001&instance=uc-i-0001`、`tab=info|desktop|logs`、
-`modal=new|tpl|rel|auth|plat|platform-detail`（`rel`/`auth` 可带 `tpl=<id或code>`，`platform-detail` 可带 `id=<id或code>`）。
+`modal=new|tpl|rel|auth|plat|platform-detail|image|edit-image|imgver`（`rel`/`auth` 可带 `tpl=<id或code>`，`platform-detail`/`edit-image`/`imgver` 可带 `id=<id或code或名称>`）。
 桌面入口由 Agent 反代提供：单机演示时控制面 `CONSOLE_AGENT_BASE=http://127.0.0.1:18100` 会把相对 URL 拼成绝对地址；接网关后留空即可。
 
 **界面里能做的**：
 - 总览指标/队列/事件、实例筛选、新建会话（按已发布模板）、实例详情（概览/桌面/日志）、启停/重启/释放（释放需输入实例号）；
 - **模板**：新建模板、新建版本（选已发布镜像版本）、发布/停用、授权/撤销授权平台、删除无发布版本的模板；
 - **平台**：接入平台（回调密钥一次展示）、管理弹窗（基本信息、验签公钥登记/吊销、配额、轮换回调密钥、删除平台）；
-- 镜像版本发布/停用、节点与审计查看。
+- **镜像**：登记镜像、编辑镜像、删除镜像（仅无已发布版本时）、新增版本（image_ref / digest / 大小 / 系统版本 / 桌面用户 / 备注）、发布/停用版本；
+- 节点与审计查看。
 
-**仍在 Swagger / 管理端 API 的**：登记镜像、镜像新增版本（模板只能选已发布镜像版本）。
+**仍在 Swagger / 管理端 API 的**：资源规格（CPU/内存预设）管理、草稿镜像版本内容编辑。
 
-交互级回归：`node scripts/e2e_console.mjs`（Chrome CDP，无 npm 依赖，35 项检查）。
+交互级回归：`node scripts/e2e_console.mjs`（Chrome CDP，无 npm 依赖，43 项检查）。
 
 
 ---
