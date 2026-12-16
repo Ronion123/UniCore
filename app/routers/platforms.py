@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from ..auth import require_admin
@@ -67,6 +67,19 @@ def create_platform_endpoint(body: PlatformCreateIn, db: Session = Depends(get_d
         db.rollback()
         raise _err(exc) from exc
     return PlatformCreateOut(platform=PlatformOut.model_validate(row), webhook_secret=secret)
+
+
+@router.delete("/{platform_id}", status_code=204)
+def delete_platform_endpoint(platform_id: uuid.UUID, db: Session = Depends(get_db)):
+    """删除平台接入配置（凭据/配额/授权/幂等/回调队列级联；已有会话保留，platform_id 置空）。"""
+    try:
+        row = get_platform(db, platform_id)
+        db.delete(row)
+        db.commit()
+    except PlatformError as exc:
+        db.rollback()
+        raise _err(exc) from exc
+    return Response(status_code=204)
 
 
 @router.get("/{platform_id}", response_model=PlatformDetailOut)

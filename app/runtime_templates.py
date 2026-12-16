@@ -95,6 +95,12 @@ def create_template(
 
 
 def delete_template(db: Session, template_id: uuid.UUID) -> None:
+    """删除模板（硬删除，级联删发布版本/授权）。
+
+    注意：``template.code`` 有唯一约束，软删除会占住 code 导致无法重建；
+    模板只允许在无已发布版本时删除，授权与草稿版本随模板删除即可。
+    已有会话仅保留 ``template_code`` 文本，``template_release_id`` 由外键置空。
+    """
     row = get_template(db, template_id)
     published = db.scalar(
         select(TemplateRelease.id).where(
@@ -103,8 +109,9 @@ def delete_template(db: Session, template_id: uuid.UUID) -> None:
     )
     if published is not None:
         raise TemplateError("模板存在已发布版本，请先停用后再删除", status_code=409)
-    row.deleted_at = _now()
-    db.add(row)
+    db.execute(sa_delete(TemplateAuthorization).where(TemplateAuthorization.template_id == row.id))
+    db.execute(sa_delete(TemplateRelease).where(TemplateRelease.template_id == row.id))
+    db.delete(row)
 
 
 # ---------------------------------------------------------------------------

@@ -5,28 +5,31 @@
  * 前置：
  *   1) 控制面 + PG + Agent 已启动（见 docs/runbooks/003）
  *   2) 静态服务：python -m http.server 18080 --directory prototype
- *   3) 已用 seed 数据（模板 ros2-jazzy-basic / alpine-headless，会话 S...）
+ *   3) seed 数据：至少一个已发布模板（ros2-jazzy-basic / alpine-headless）、一个桌面会话
  *
  * 用法：
  *   node scripts/e2e_console.mjs
  * 环境变量：
  *   UNICORE_CONSOLE_URL  默认 http://127.0.0.1:18080/console-live.html
  *   UNICORE_API_BASE     默认 http://127.0.0.1:18000
- *   UNICORE_ADMIN_TOKEN  默认 unicore-demo-admin-token
- *   UNICORE_SEED_FILE    默认 .tmp/console_seed.json（需要 desktop_session / desktop_instance / desktop_url）
+ *   UNICORE_ADMIN_TOKEN  默认空（控制台免登录；仅当后端显式设置了 RUNTIME_ADMIN_TOKEN 时才需要）
+ *   UNICORE_SEED_FILE    默认 .tmp/console_seed.json（desktop_session / desktop_instance）
  *   UNICORE_CHROME       默认自动探测 Chrome / Edge
  */
 
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const CONSOLE_URL = process.env.UNICORE_CONSOLE_URL || 'http://127.0.0.1:18080/console-live.html';
 const API = (process.env.UNICORE_API_BASE || 'http://127.0.0.1:18000').replace(/\/$/, '');
-const TOKEN = process.env.UNICORE_ADMIN_TOKEN || 'unicore-demo-admin-token';
+const TOKEN = process.env.UNICORE_ADMIN_TOKEN || '';
 const SEED_FILE = process.env.UNICORE_SEED_FILE || '.tmp/console_seed.json';
 const DEBUG_PORT = 9333;
+const E2E_TEMPLATE = 'console-e2e';
+const E2E_PLATFORM = 'console-e2e';
 
 function findChrome() {
   const candidates = [
@@ -52,7 +55,8 @@ function check(name, cond, detail = '') {
 
 let seed = {};
 try { seed = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')); } catch { /* optional */ }
-const baseUrl = `${CONSOLE_URL}?token=${encodeURIComponent(TOKEN)}&api=${encodeURIComponent(API)}`;
+let baseUrl = `${CONSOLE_URL}?api=${encodeURIComponent(API)}`;
+if (TOKEN) baseUrl += `&token=${encodeURIComponent(TOKEN)}`;
 
 const chrome = spawn(
   findChrome(),
@@ -96,7 +100,7 @@ function send(method, params = {}) {
 
 async function evalJs(expression) {
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (r.exceptionDetails) throw new Error('JS 异常：' + JSON.stringify(r.exceptionDetails).slice(0, 300));
+  if (r.exceptionDetails) throw new Error('JS 异常：' + JSON.stringify(r.exceptionDetails).slice(0, 400));
   return r.result.value;
 }
 
@@ -109,12 +113,52 @@ async function waitFor(expression, timeout = 15000, label = '') {
   throw new Error('等待超时：' + (label || expression));
 }
 
-async function api(pathname) {
-  const r = await fetch(API + pathname, { headers: { 'X-UniCore-Admin-Token': TOKEN } });
-  return r.json();
+async function waitUntil(fn, timeout = 15000, label = '') {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeout) {
+    try { if (await fn()) return true; } catch { /* retry */ }
+    await sleep(300);
+  }
+  throw new Error('等待超时：' + label);
+}
+
+async function api(pathname, opts = {}) {
+  const headers = {};
+  if (TOKEN) headers['X-UniCore-Admin-Token'] = TOKEN;
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(API + pathname, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 204) return null;
+  const text = await r.text();
+  try { return JSON.parse(text); } catch { return { status: r.status, text }; }
+}
+
+async function cleanupE2E() {
+  try {
+    const tpls = (await api('/api/admin/v1/runtime/templates')).items || [];
+    for (const t of tpls.filter((x) => x.code === E2E_TEMPLATE)) {
+      for (const r of t.releases || []) {
+        if (r.status === 'published') await api(`/api/admin/v1/runtime/releases/${r.id}/disable`, { method: 'POST' });
+      }
+      await api(`/api/admin/v1/runtime/templates/${t.id}`, { method: 'DELETE' });
+    }
+  } catch { /* best effort */ }
+  try {
+    const plats = (await api('/api/admin/v1/runtime/platforms')).items || [];
+    for (const p of plats.filter((x) => x.code === E2E_PLATFORM)) {
+      await api(`/api/admin/v1/runtime/platforms/${p.id}`, { method: 'DELETE' });
+    }
+  } catch { /* best effort */ }
+}
+
+async function openPanelFor(text) {
+  return evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes(${JSON.stringify(text)}));
+    return !!panel;
+  })()`);
 }
 
 try {
+  await cleanupE2E(); // 清掉上次失败残留
   await waitChrome();
   const target = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/new?${encodeURIComponent(baseUrl)}`, { method: 'PUT' })).json();
   ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -139,17 +183,15 @@ try {
   await send('Page.navigate', { url: baseUrl });
   await sleep(600);
 
-  // ---------- 1. 总览 ----------
+  // ---------- 1. 打开即进（无登录门）+ 总览 ----------
   try {
     await waitFor(`document.querySelectorAll('.uc-nav').length >= 7 && document.querySelectorAll('.live-card').length === 4`, 20000, '总览渲染');
   } catch (e) {
-    console.log('  DEBUG url=' + (await evalJs(`location.href`)));
-    console.log('  DEBUG title=' + (await evalJs(`document.title`)));
-    console.log('  DEBUG body=' + String(await evalJs(`document.body ? document.body.innerText.slice(0, 240) : 'no body'`)).replace(/\n/g, ' / '));
-    console.log('  DEBUG errors=' + errors.slice(0, 3).join(' | '));
+    console.log('  DEBUG body=' + String(await evalJs(`document.body ? document.body.innerText.slice(0, 300) : 'no body'`)).replace(/\n/g, ' / '));
     throw e;
   }
-  check('总览：4 个指标卡', true);
+  const gateHidden = await evalJs(`!document.getElementById('gate') && document.querySelectorAll('.live-modal:not([hidden])').length === 0`);
+  check('打开即进：无登录门 / 无弹窗', gateHidden, '');
   const conn = await evalJs(`document.getElementById('connText').textContent`);
   check('总览：连接状态已连接', conn.includes('已连接'), conn);
   const overviewEvents = await evalJs(`document.querySelectorAll('.uc-list li').length`);
@@ -176,7 +218,7 @@ try {
   await waitFor(`Array.from(document.querySelectorAll('tr[data-instance]')).some((tr) => tr.textContent.includes('控制台 E2E'))`, 20000, '新实例行出现');
   const row = await evalJs(`(() => {
     const tr = Array.from(document.querySelectorAll('tr[data-instance]')).find((t) => t.textContent.includes('控制台 E2E'));
-    return { inst: tr.dataset.instance, sess: tr.dataset.session, text: tr.textContent.replace(/\\s+/g, ' ').trim() };
+    return { inst: tr.dataset.instance, sess: tr.dataset.session };
   })()`);
   check('新建会话：实例出现在列表', !!row.inst, row.inst || '');
   const afterCount = await evalJs(`document.querySelectorAll('tr[data-instance]').length`);
@@ -190,7 +232,7 @@ try {
   }
   check('新建会话：实例运行中（模板默认 headless）', sess.instances?.[0]?.status === 'running', `${sess.status}/${sess.instances?.[0]?.status}`);
 
-  // ---------- 3. 详情 / 日志 / 无头提示 ----------
+  // ---------- 3. 详情 / 日志 / 无头提示 / 释放 ----------
   await evalJs(`document.querySelector('tr[data-instance="${row.inst}"]').click()`);
   await waitFor(`document.querySelectorAll('.uc-tab').length === 3 && document.querySelector('.uc-head h1')`, 10000, '详情页');
   const h1 = await evalJs(`document.querySelector('.uc-head h1').textContent`);
@@ -210,24 +252,21 @@ try {
   const deskTab = await evalJs(`document.querySelector('.uc-tabs').parentElement.textContent`);
   check('桌面：无头实例无桌面入口提示', deskTab.includes('无头实例没有桌面入口'), '');
 
-  // ---------- 4. 释放会话（删除确认） ----------
   await evalJs(`document.querySelector('[data-detail-tab="info"]').click()`);
   await waitFor(`document.querySelector('[data-act="delete"]')`, 5000, '释放按钮');
   await evalJs(`document.querySelector('[data-act="delete"]').click()`);
   await waitFor(`!document.getElementById('del-modal').hidden`, 5000, '删除确认弹窗');
   await evalJs(`(() => { const i = document.getElementById('del-input'); i.value = 'wrong-name'; i.dispatchEvent(new Event('input')); })()`);
-  const disabledWrong = await evalJs(`document.getElementById('del-ok').disabled`);
-  check('释放：输入不匹配时按钮禁用', disabledWrong === true, '');
+  check('释放：输入不匹配时按钮禁用', (await evalJs(`document.getElementById('del-ok').disabled`)) === true, '');
   await evalJs(`(() => { const i = document.getElementById('del-input'); i.value = ${JSON.stringify(row.inst)}; i.dispatchEvent(new Event('input')); })()`);
-  const enabledRight = await evalJs(`document.getElementById('del-ok').disabled === false`);
-  check('释放：输入实例号后按钮可用', enabledRight, '');
+  check('释放：输入实例号后按钮可用', (await evalJs(`document.getElementById('del-ok').disabled === false`)), '');
   await evalJs(`document.getElementById('del-ok').click()`);
   await waitFor(`document.getElementById('del-modal').hidden`, 10000, '释放完成');
   await waitFor(`document.querySelectorAll('tr[data-instance]').length === ${afterCount - 1}`, 10000, '列表刷新');
   const after = await api('/api/admin/v1/runtime/sessions/' + row.sess);
   check('释放：会话 CLOSED 且实例清空', after.status === 'closed' && after.instances.length === 0, `${after.status}/${after.instances.length}`);
 
-  // ---------- 5. 桌面入口（真实桌面会话） ----------
+  // ---------- 4. 桌面入口（真实桌面会话） ----------
   if (seed.desktop_session && seed.desktop_instance) {
     await send('Page.navigate', { url: `${baseUrl}&view=detail&session=${encodeURIComponent(seed.desktop_session)}&instance=${encodeURIComponent(seed.desktop_instance)}` });
     await waitFor(`document.querySelectorAll('.uc-tab').length === 3 && document.querySelector('.uc-head h1')`, 15000, '桌面实例详情');
@@ -235,23 +274,214 @@ try {
     await evalJs(`document.querySelector('[data-detail-tab="desktop"]').click()`);
     await waitFor(`document.querySelector('[data-act="access"]')`, 5000, '获取入口按钮');
     await evalJs(`document.querySelector('[data-act="access"]').click()`);
-    try {
-      await waitFor(`(document.querySelector('.live-url') || {}).textContent && document.querySelector('.live-url').textContent.includes('/runtime/')`, 10000, '桌面 URL 回显');
-    } catch (e) {
-      console.log('  DEBUG panel=' + String(await evalJs(`(document.querySelector('.uc-body') || document.body).innerText`)).replace(/\n/g, ' / ').slice(0, 500));
-      console.log('  DEBUG errors=' + errors.slice(0, 3).join(' | '));
-      throw e;
-    }
+    await waitFor(`(document.querySelector('.live-url') || {}).textContent && document.querySelector('.live-url').textContent.includes('/runtime/')`, 10000, '桌面 URL 回显');
     const liveUrl = await evalJs(`document.querySelector('.live-url').textContent.trim()`);
-    check('桌面：拿到票据入口地址', liveUrl.startsWith('http') && liveUrl.includes('/runtime/'), liveUrl.slice(0, 72) + '…');
+    check('桌面：拿到票据入口地址', liveUrl.startsWith('http') && liveUrl.includes('/runtime/'), liveUrl.slice(0, 64) + '…');
     await sleep(1200);
     const targets = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json();
-    check('桌面：新窗口打开 Agent VNC 入口', targets.some((t) => (t.url || '').includes(':18100/runtime/')), targets.map((t) => t.url).find((u) => u && u.includes('/runtime/'))?.slice(0, 64) || '');
+    check('桌面：新窗口打开 Agent VNC 入口', targets.some((t) => (t.url || '').includes(':18100/runtime/')), targets.map((t) => t.url).find((u) => u && u.includes('/runtime/'))?.slice(0, 60) || '');
   } else {
     console.log('  SKIP 桌面入口（缺少 .tmp/console_seed.json）');
   }
 
-  // ---------- 6. 控制台报错 ----------
+  // ---------- 5. 模板表单 ----------
+  await evalJs(`document.querySelector('.uc-nav[data-go="templates"]').click()`);
+  await waitFor(`document.querySelector('[data-act="new-template"]')`, 10000, '模板页');
+  await evalJs(`document.querySelector('.uc-head__act [data-act="new-template"]').click()`);
+  await waitFor(`!document.getElementById('tpl-modal').hidden`, 5000, '新建模板弹窗');
+  await evalJs(`(() => {
+    document.getElementById('tpl-code').value = '${E2E_TEMPLATE}';
+    document.getElementById('tpl-name').value = '控制台 E2E 模板';
+    document.getElementById('tpl-desc').value = '由 e2e_console.mjs 创建';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="tpl-submit"]').click()`);
+  await waitFor(`document.getElementById('tpl-modal').hidden`, 10000, '模板创建后关闭');
+  await waitFor(`${await openPanelForExpr(E2E_TEMPLATE)}`, 10000, '模板面板出现');
+  const tplApi = (await api('/api/admin/v1/runtime/templates')).items.find((t) => t.code === E2E_TEMPLATE);
+  check('模板：新建模板成功', !!tplApi && tplApi.status === 'draft', tplApi ? tplApi.id.slice(0, 8) : '');
+
+  // 新建版本（选 alpine 镜像，headless）
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    panel.querySelector('[data-act="open-rel"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('rel-modal').hidden`, 5000, '新建版本弹窗');
+  const imageOpt = await evalJs(`(() => {
+    const opts = Array.from(document.querySelectorAll('#rel-image option'));
+    const hit = opts.find((o) => o.textContent.includes('alpine:latest')) || opts[0];
+    return hit ? hit.value : '';
+  })()`);
+  check('模板：镜像版本下拉来自接口（含已发布 alpine）', !!imageOpt, imageOpt ? 'ok' : '无可用镜像版本');
+  await evalJs(`(() => {
+    document.getElementById('rel-version').value = '1.0.0';
+    document.getElementById('rel-image').value = ${JSON.stringify(imageOpt)};
+    document.getElementById('rel-cpu').value = '1';
+    document.getElementById('rel-mem').value = '1024';
+    document.getElementById('rel-class').value = 'headless';
+    document.getElementById('rel-notes').value = 'console e2e';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="rel-submit"]').click()`);
+  await waitFor(`document.getElementById('rel-modal').hidden`, 10000, '版本创建后关闭');
+  await waitFor(`document.body.innerText.includes('v1.0.0')`, 10000, '版本行出现');
+  let tplNow = (await api('/api/admin/v1/runtime/templates')).items.find((t) => t.code === E2E_TEMPLATE);
+  check('模板：新建版本成功（草稿）', tplNow?.releases?.some((r) => r.version === '1.0.0' && r.status === 'draft' && r.runtime_class === 'headless'), '');
+
+  // 发布版本
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    panel.querySelector('[data-act="publish-release"]').click();
+  })()`);
+  await waitUntil(async () => {
+    const t = (await api('/api/admin/v1/runtime/templates')).items.find((x) => x.code === E2E_TEMPLATE);
+    return t?.status === 'published' && t.releases?.some((r) => r.version === '1.0.0' && r.status === 'published');
+  }, 12000, '模板版本发布');
+  check('模板：发布版本成功', true, 'published');
+
+  // 授权平台
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    panel.querySelector('[data-act="open-auth"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('auth-modal').hidden`, 5000, '授权弹窗');
+  const authOpt = await evalJs(`(() => {
+    const opts = Array.from(document.querySelectorAll('#auth-platform option'));
+    const hit = opts.find((o) => o.textContent.includes('teachos')) || opts[0];
+    return hit ? hit.value : '';
+  })()`);
+  check('模板：授权平台下拉有 teachos', !!authOpt, authOpt ? 'ok' : '');
+  await evalJs(`document.getElementById('auth-platform').value = ${JSON.stringify(authOpt)}`);
+  await evalJs(`document.querySelector('[data-act="auth-submit"]').click()`);
+  await waitFor(`document.getElementById('auth-modal').hidden`, 10000, '授权后关闭');
+  await waitUntil(async () => {
+    const t = (await api('/api/admin/v1/runtime/templates')).items.find((x) => x.code === E2E_TEMPLATE);
+    return t?.authorized_platform_ids?.length === 1;
+  }, 10000, '模板授权生效');
+  check('模板：授权平台成功', true, 'teachos');
+  const authChipShown = await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    return panel ? panel.textContent.includes('teachos') : false;
+  })()`);
+  check('模板：授权结果回显在模板卡片', authChipShown, '');
+
+  // 停用版本 → 删除模板
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    panel.querySelector('[data-act="disable-release"]').click();
+  })()`);
+  await waitUntil(async () => {
+    const t = (await api('/api/admin/v1/runtime/templates')).items.find((x) => x.code === E2E_TEMPLATE);
+    return t && t.releases?.every((r) => r.status !== 'published');
+  }, 10000, '版本停用');
+  await waitFor(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    return !!(panel && panel.querySelector('[data-act="delete-template"]'));
+  })()`, 10000, '删除按钮出现');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('${E2E_TEMPLATE}'));
+    panel.querySelector('[data-act="delete-template"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '删除模板确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const t = (await api('/api/admin/v1/runtime/templates')).items.find((x) => x.code === E2E_TEMPLATE);
+    return !t;
+  }, 10000, '模板删除');
+  check('模板：停用版本并删除草稿模板', true, '');
+
+  // ---------- 6. 平台表单 ----------
+  await evalJs(`document.querySelector('.uc-nav[data-go="platforms"]').click()`);
+  await waitFor(`document.querySelector('[data-act="new-platform"]')`, 10000, '平台页');
+  await evalJs(`document.querySelector('.uc-head__act [data-act="new-platform"]').click()`);
+  await waitFor(`!document.getElementById('plat-modal').hidden`, 5000, '接入平台弹窗');
+  await evalJs(`(() => {
+    document.getElementById('pnew-code').value = '${E2E_PLATFORM}';
+    document.getElementById('pnew-name').value = '控制台 E2E 平台';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="plat-submit"]').click()`);
+  await waitFor(`!document.getElementById('secret-modal').hidden`, 10000, '回调密钥弹窗');
+  const secret1 = await evalJs(`document.getElementById('secret-value').textContent`);
+  check('平台：接入平台并展示回调密钥（一次）', secret1.startsWith('whsec_'), secret1.slice(0, 10) + '…');
+  await evalJs(`document.querySelector('[data-act="secret-close"]').click()`);
+  await waitFor(`!document.getElementById('secret-modal').hidden === false`, 3000, '密钥弹窗关闭');
+  await waitFor(`document.body.innerText.includes('${E2E_PLATFORM}')`, 10000, '平台行出现');
+  const platApi = (await api('/api/admin/v1/runtime/platforms')).items.find((p) => p.code === E2E_PLATFORM);
+  check('平台：平台创建成功', !!platApi, platApi ? platApi.id.slice(0, 8) : '');
+
+  // 管理弹窗：公钥 / 配额 / 基本信息 / 轮换 / 吊销 / 删除
+  await evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll('tr')).find((x) => x.textContent.includes('${E2E_PLATFORM}'));
+    tr.querySelector('[data-act="open-platform"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('plat-detail-modal').hidden`, 5000, '平台管理弹窗');
+
+  const { publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = publicKey.export({ type: 'spki', format: 'pem' });
+  await evalJs(`(() => {
+    document.getElementById('cred-kid').value = 'e2e-k1';
+    document.getElementById('cred-pem').value = ${JSON.stringify(pem)};
+  })()`);
+  await evalJs(`document.querySelector('[data-act="cred-add"]').click()`);
+  await waitFor(`document.getElementById('pd-body').textContent.includes('e2e-k1')`, 10000, '公钥登记回显');
+  let detail = await api('/api/admin/v1/runtime/platforms/' + platApi.id);
+  check('平台：登记 RS256 公钥', detail.credentials?.some((c) => c.kid === 'e2e-k1' && c.status === 'active'), '');
+
+  await evalJs(`(() => {
+    document.getElementById('q-sessions').value = '7';
+    document.getElementById('q-desktops').value = '3';
+    document.getElementById('q-headless').value = '9';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="quota-save"]').click()`);
+  await waitUntil(async () => {
+    const d = await api('/api/admin/v1/runtime/platforms/' + platApi.id);
+    return d.quota?.max_sessions === 7 && d.quota?.max_desktops === 3 && d.quota?.max_headless === 9;
+  }, 10000, '保存配额');
+  check('平台：保存配额', true, '7 / 3 / 9');
+
+  await evalJs(`(() => {
+    document.getElementById('pd-name').value = '控制台 E2E 平台（改）';
+    document.getElementById('pd-cb').value = 'http://127.0.0.1:19999/hook';
+  })()`);
+  await evalJs(`document.querySelector('[data-act="pd-save"]').click()`);
+  await waitUntil(async () => {
+    const d = await api('/api/admin/v1/runtime/platforms/' + platApi.id);
+    return d.platform?.name === '控制台 E2E 平台（改）' && d.platform?.callback_url === 'http://127.0.0.1:19999/hook';
+  }, 10000, '保存基本信息');
+  check('平台：保存基本信息（名称/回调地址）', true, '');
+
+  await evalJs(`document.querySelector('[data-act="rotate-secret"]').click()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '轮换确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitFor(`!document.getElementById('secret-modal').hidden`, 10000, '轮换后密钥弹窗');
+  const secret2 = await evalJs(`document.getElementById('secret-value').textContent`);
+  check('平台：轮换回调密钥（新密钥展示一次）', secret2.startsWith('whsec_') && secret2 !== secret1, secret2.slice(0, 10) + '…');
+  await evalJs(`document.querySelector('[data-act="secret-close"]').click()`);
+
+  await evalJs(`(() => {
+    const c = document.querySelector('#pd-body [data-act="cred-revoke"]');
+    c.click();
+  })()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '吊销确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const d = await api('/api/admin/v1/runtime/platforms/' + platApi.id);
+    return d.credentials?.every((c) => c.status === 'revoked');
+  }, 10000, '吊销公钥');
+  check('平台：吊销公钥', true, '');
+
+  await evalJs(`document.querySelector('[data-act="delete-platform"]').click()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '删除平台确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const plats = (await api('/api/admin/v1/runtime/platforms')).items;
+    return !plats.some((p) => p.code === E2E_PLATFORM);
+  }, 10000, '删除平台');
+  check('平台：删除平台', true, '');
+  await sleep(400);
+  // 注意排除 toast（提示文字里也含平台 code）
+  const platRowGone = await evalJs(`!document.getElementById('view').innerText.includes('${E2E_PLATFORM}')`);
+  check('平台：列表刷新后行消失', platRowGone, '');
+
+  // ---------- 7. 控制台报错 ----------
   check('浏览器无 JS 异常 / console error', errors.length === 0, errors.slice(0, 2).join(' | '));
 } catch (err) {
   fail++;
@@ -259,6 +489,12 @@ try {
 } finally {
   try { if (ws) ws.close(); } catch { /* ignore */ }
   try { chrome.kill(); } catch { /* ignore */ }
+  await cleanupE2E();
   console.log(`\n===== CONSOLE E2E: PASS ${ok} / FAIL ${fail} =====`);
   process.exit(fail === 0 ? 0 : 1);
+}
+
+// 生成用于等待模板面板出现的 JS 表达式（供 waitFor 使用）
+function openPanelForExpr(text) {
+  return `!!Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes(${JSON.stringify(text)}))`;
 }

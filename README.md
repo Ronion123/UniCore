@@ -10,18 +10,20 @@
 
 ## 当前状态
 
-**A① 批 1 + 批 2 + 批 3 后端已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
+**A① 批 1 + 批 2 + 批 3 与实时控制台已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
 （决策见 [ADR-0004](<./docs/adr/0004-容器资源管理以搬出方式落地.md>)，实施记录见
-[design 0008](<./docs/design/0008-批1抽取实施记录.md>)、[0009](<./docs/design/0009-批2抽取实施记录.md>)、[0010](<./docs/design/0010-批3抽取实施记录.md>)）。
+[design 0008](<./docs/design/0008-批1抽取实施记录.md>)、[0009](<./docs/design/0009-批2抽取实施记录.md>)、
+[0010](<./docs/design/0010-批3抽取实施记录.md>)、[0011](<./docs/design/0011-控制台接真实API.md>)、
+[0012](<./docs/design/0012-模板平台表单与免登录控制台.md>)）。
 
 | 项 | 状态 |
 |---|---|
 | 需求与分阶段基线 | **v1.5** |
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
-| 代码 | **批 1–3 + 控制台接线完成**：`app/` 31 文件 7,665 行；17 张表；测试 **74 通过**；E2E 批 2 27/27、批 3 37/37、控制台 18/18 |
+| 代码 | **批 1–3 + 控制台 + 模板/平台表单完成**：`app/` 31 文件 7,686 行；17 张表；测试 **76 通过**；E2E 批 2 27/27、批 3 37/37、控制台 35/35 |
 | 模板 / 平台接入 / 回调 | 已完成（模板层、RS256 开放 API、平台配额、幂等、webhook） |
-| 控制台接真实 API | **已完成**：`prototype/console-live.html`（总览/实例/模板/镜像/平台/节点/审计；新建会话、启停、日志、桌面入口） |
-| 管理端登录 | **暂缓**（按产品要求）；管理端仍用共享 `X-UniCore-Admin-Token` |
+| 实时控制台 | **已完成**：`prototype/console-live.html` —— 总览/实例/模板/镜像/平台/节点/审计；新建会话、启停/释放、日志、桌面入口；**模板与平台管理表单**（建模板/版本/发布/授权/删除；接入平台/公钥/配额/轮换密钥/删除） |
+| 管理端登录 | **暂缓**（按产品要求）；共享 token 也不再需要 —— 控制台**打开即进**，管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；仅作可选兜底） |
 | 设计原型 | 3 份 HTML 原型已定稿（`prototype/`）；`console.html` 为静态样例，实时版为 `console-live.html` |
 
 ---
@@ -65,6 +67,10 @@
 | [docs/design/0006 从具身平台拆出容器资源管理中心](<./docs/design/0006-从具身平台拆出容器资源管理中心.md>) | 拆分可行性、边界、落地四步 |
 | [docs/design/0007 容器资源管理抽取清单](<./docs/design/0007-容器资源管理抽取清单.md>) | 文件级处置、耦合点、表映射、三批节奏、验收门禁 |
 | [docs/design/0008 批 1 抽取实施记录](<./docs/design/0008-批1抽取实施记录.md>) | 批 1 交付清单、迁移对照、验收结果 |
+| [docs/design/0009 批 2 抽取实施记录](<./docs/design/0009-批2抽取实施记录.md>) | Node Agent、会话生命周期、访问票据 |
+| [docs/design/0010 批 3 抽取实施记录](<./docs/design/0010-批3抽取实施记录.md>) | 模板层、平台 RS256 开放 API、配额、幂等、回调 |
+| [docs/design/0011 控制台接真实 API](<./docs/design/0011-控制台接真实API.md>) | 实时控制台、聚合接口、CORS、交互 E2E（含截图） |
+| [docs/design/0012 模板平台表单与免登录控制台](<./docs/design/0012-模板平台表单与免登录控制台.md>) | 免登录/去共享 token；模板与平台管理表单；实机修复 |
 | [docs/contracts/unicore-openapi.yaml](<./docs/contracts/unicore-openapi.yaml>) | 业务平台开放 API 契约（批 3 使用） |
 
 ### 背景材料
@@ -84,7 +90,7 @@ app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform
   runtime_agent/  Node Agent（独立进程：容器生命周期/文件/VNC 反代/心跳）
   routers/     管理端 API（目录/模板/平台/会话/控制台聚合）+ 平台开放 API + 节点 API
 db/init/       编号 SQL 迁移（001_init.sql 9 表；002_batch3.sql 模板层/平台/回调 8 表）
-tests/         pytest（74 用例）
+tests/         pytest（76 用例）
 scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
 deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）
 docs/          adr / design / contracts / runbooks
@@ -126,7 +132,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 已具备：Node Agent 与会话生命周期（建会话 → 调度派发 → 容器 → 桌面票据 → 日志 → 启停/释放）、
 模板层（code + 发布版本 + 授权）、平台接入（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）、
-实时控制台（`prototype/console-live.html`，管理端 token 进入；登录功能暂缓）。
+实时控制台（`prototype/console-live.html`，**打开即进**；模板与平台管理表单已内置）。
 
 控制台本地打开方式见 [docs/runbooks/003-本地启动演示栈.md](<./docs/runbooks/003-本地启动演示栈.md>)。
 

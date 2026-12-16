@@ -1,8 +1,9 @@
-"""UniCore 管理端鉴权（批 1 的临时形态）。
+"""UniCore 管理端鉴权（登录功能暂缓）。
 
-批 3 会换成管理端登录会话（JWT / HttpOnly Cookie）。在此之前，管理端路由用
-一个共享 token 保护：配置了 ``RUNTIME_ADMIN_TOKEN`` 就强制校验，未配置时
-（本地开发）放行并在启动日志里给出明确提示。
+产品决定：**管理端登录功能暂缓，共享 token 也不再需要** —— 默认
+``RUNTIME_ADMIN_TOKEN`` 为空，管理端接口直接放行，控制台打开即进入。
+保留 ``RUNTIME_ADMIN_TOKEN`` 仅作为可选兜底（配置后强制校验请求头
+``X-UniCore-Admin-Token``），等管理端登录（会话 / OIDC）落地后替换本模块。
 """
 
 from __future__ import annotations
