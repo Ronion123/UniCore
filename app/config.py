@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """UniCore 运行时服务配置。
+
+    env 前缀不设，环境变量直接用字段名大写（如 ``DATABASE_URL``）。
+    """
+
+    model_config = SettingsConfigDict(env_file=(".env",), extra="ignore", populate_by_name=True)
+
+    app_name: str = "UniCore Runtime"
+    app_version: str = "0.1.0"
+    env: Literal["development", "production", "test"] = "development"
+
+    # 管理端 API 前缀；业务平台 API 前缀（批 3 启用 /api/v1）
+    api_prefix: str = "/api/v1"
+    admin_prefix: str = "/api/admin/v1"
+
+    database_url: str = "postgresql+psycopg://unicore:unicore@127.0.0.1:5432/unicore"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+
+    # ---- 运行时（搬自 embodied-sim-platform；只保留容器资源相关项）----
+    runtime_enabled: bool = False
+    runtime_agent_url: str = "http://127.0.0.1:8100"
+    runtime_agent_token: str = "dev-only-runtime-agent-token"
+    runtime_access_secret: str = "dev-only-runtime-access-secret"
+    runtime_access_ttl_seconds: int = 900
+
+    # 节点 Agent 侧容器运行参数
+    runtime_network: str = "unicore-runtime"
+    runtime_data_dir: str = ".tmp/runtime-data"
+    runtime_host_data_dir: str = ""
+    runtime_vnc_port: int = 6901
+    runtime_vnc_resolution: str = "2560x1440"
+
+    # 规格默认值
+    runtime_default_ttl_minutes: int = 120
+    runtime_max_ttl_minutes: int = 480
+    runtime_cpu: int = 4
+    runtime_memory_mb: int = 8192
+    runtime_headless_cpu: int = 2
+    runtime_headless_memory_mb: int = 4096
+    runtime_max_cpu_per_session: int = 8
+    runtime_max_memory_mb_per_session: int = 16384
+
+    # 维护循环
+    runtime_maintenance_seconds: int = 30
+    runtime_reconcile_grace_seconds: int = 120
+    runtime_auto_close_idle: bool = True
+    runtime_idle_timeout_seconds: int = 300
+    runtime_idle_grace_seconds: int = 90
+
+    # 调度 / 多节点
+    runtime_scheduler_enabled: bool = False
+    runtime_multi_node: bool = False
+    runtime_max_sessions_per_actor: int = 1
+    runtime_max_desktops_per_actor: int = 1
+    runtime_max_headless_per_actor: int = 3
+    runtime_max_sessions_per_node: int = 45
+    runtime_node_heartbeat_seconds: int = 5
+    runtime_node_offline_seconds: int = 20
+    runtime_dispatch_timeout_seconds: int = 300
+    runtime_dispatch_max_attempts: int = 3
+    runtime_scheduler_workers: int = 4
+    runtime_queue_max_wait_seconds: int = 1800
+
+    # 节点注册 / 管理
+    runtime_join_token: str = ""
+    runtime_admin_token: str = ""
+    runtime_control_url: str = ""
+    runtime_node_name: str = ""
+    runtime_node_endpoint: str = ""
+    runtime_node_labels: str = ""
+
+    # 浏览器可见路径前缀（反代场景，如 /unicore）；空表示根路径
+    public_base: str = ""
+
+
+settings = Settings()

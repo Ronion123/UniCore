@@ -1,0 +1,51 @@
+name: unicore
+
+# 批 1：PostgreSQL 16 + 控制面 API。
+# Agent 在批 2 加入（届时补 services.runtime-agent 与单独部署文件）。
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: unicore-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-unicore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-unicore}
+      POSTGRES_DB: ${POSTGRES_DB:-unicore}
+    ports:
+      - "5432:5432"
+    volumes:
+      - unicore-pgdata:/var/lib/postgresql/data
+      - ../db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-unicore} -d ${POSTGRES_DB:-unicore}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: unicore-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-unicore}:${POSTGRES_PASSWORD:-unicore}@postgres:5432/${POSTGRES_DB:-unicore}
+      RUNTIME_ENABLED: "${RUNTIME_ENABLED:-true}"
+      RUNTIME_SCHEDULER_ENABLED: "${RUNTIME_SCHEDULER_ENABLED:-false}"
+      RUNTIME_MULTI_NODE: "${RUNTIME_MULTI_NODE:-false}"
+      RUNTIME_JOIN_TOKEN: "${RUNTIME_JOIN_TOKEN:-}"
+      RUNTIME_ADMIN_TOKEN: "${RUNTIME_ADMIN_TOKEN:-}"
+      RUNTIME_AGENT_TOKEN: "${RUNTIME_AGENT_TOKEN:-dev-only-runtime-agent-token}"
+      RUNTIME_ACCESS_SECRET: "${RUNTIME_ACCESS_SECRET:-dev-only-runtime-access-secret}"
+      RUNTIME_AGENT_URL: "${RUNTIME_AGENT_URL:-http://host.docker.internal:8100}"
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  unicore-pgdata:

@@ -10,15 +10,17 @@
 
 ## 当前状态
 
-**阶段 0（架构基线）进行中**，尚未开始编码。
+**A① 批 1 已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
+（决策见 [ADR-0004](<./docs/adr/0004-容器资源管理以搬出方式落地.md>)，实施记录见
+[design 0008](<./docs/design/0008-批1抽取实施记录.md>)）。
 
 | 项 | 状态 |
 |---|---|
-| 需求与分阶段基线 | v1.2 已定稿 |
-| 运行时实现方案 | v1.0 已定稿 |
-| 容量与部署拓扑 | v1.2 已定稿 |
-| 开发环境 | 已评估，支持开工 |
-| 代码 | 未开始 |
+| 需求与分阶段基线 | **v1.5** |
+| 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
+| 代码 | **批 1 完成**：`app/` 控制面 18 文件 2,706 行；`db/init` 9 张表；测试 48 通过 |
+| 控制台原型 | 3 份 HTML 原型已定稿（`prototype/`） |
+| 批 2（Agent + 工作区 + 会话创建） | 待开始 |
 
 ---
 
@@ -45,6 +47,9 @@
 |---|---|---|
 | 1 | [UniCore 产品需求与分阶段开发实施基线](<./UniCore 产品需求与分阶段开发实施基线.md>) | **开发依据**：产品定义、双运行时架构、数据模型、RuntimeAdapter 契约、Harbor 两层架构、API 与安全规范、分阶段计划与验收、Vibe Coding 约束 |
 | 2 | [docs/adr/0001 教学平台主线与远程连接定位](<./docs/adr/0001-教学平台主线与远程连接定位.md>) | 已锁定决策 D1/D2/D3 的决策记录 |
+| [docs/adr/0002 控制面与 Agent 的语言选择](<./docs/adr/0002-控制面与Agent的语言选择.md>) | v3：Java 17，作用域收窄为「新增独立服务」 |
+| [docs/adr/0003 不继承既有引擎与彻底解耦](<./docs/adr/0003-不继承既有引擎与彻底解耦.md>) | 排除 lab-engine 与 Java 退役资产 |
+| [docs/adr/0004 容器资源管理以搬出方式落地](<./docs/adr/0004-容器资源管理以搬出方式落地.md>) | **路线 A · 先搬**：15,200 行实现作为地基 |
 
 ### 设计文档
 
@@ -53,6 +58,12 @@
 | [docs/design/0001 运行时实现方案 · Docker 与 VM](<./docs/design/0001-运行时实现方案-Docker与VM.md>) | 三道门禁的含义、Docker 与 VM 的端到端实现链路、统一调度 |
 | [docs/design/0002 50 席容量测算与部署拓扑](<./docs/design/0002-50席容量测算与部署拓扑.md>) | 负载形态量化、三档配置、多节点路径、验证方法、客户硬件清单 |
 | [docs/design/0003 开发环境就绪度评估](<./docs/design/0003-开发环境就绪度评估.md>) | 需要什么、现有条件是否支持、开工前必办事项 |
+| [docs/design/0004 镜像资产与分发方案](<./docs/design/0004-镜像资产与分发方案.md>) | Docker 走 Harbor、VM 走对象存储；ESXi 对接三道门 |
+| [docs/design/0005 平行方案对照与冲突仲裁](<./docs/design/0005-平行方案对照与冲突仲裁.md>) | 对照《自建云实训资源平台方案》，吸收增量、仲裁冲突 |
+| [docs/design/0006 从具身平台拆出容器资源管理中心](<./docs/design/0006-从具身平台拆出容器资源管理中心.md>) | 拆分可行性、边界、落地四步 |
+| [docs/design/0007 容器资源管理抽取清单](<./docs/design/0007-容器资源管理抽取清单.md>) | 文件级处置、耦合点、表映射、三批节奏、验收门禁 |
+| [docs/design/0008 批 1 抽取实施记录](<./docs/design/0008-批1抽取实施记录.md>) | 批 1 交付清单、迁移对照、验收结果 |
+| [docs/contracts/unicore-openapi.yaml](<./docs/contracts/unicore-openapi.yaml>) | 业务平台开放 API 契约（批 3 使用） |
 
 ### 背景材料
 
@@ -64,14 +75,16 @@
 
 ---
 
-## 目录规划（待建）
+## 仓库结构
 
 ```
-backend/       FastAPI 控制面 + RuntimeAdapter + Celery worker
-frontend/      React + TypeScript 管理端
-node-agent/    独立进程，唯一持有 Docker Socket
-deploy/        compose、Harbor、Nginx
+app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform）
+  routers/     管理端目录 API + 节点 API
+db/init/       编号 SQL 迁移（001_init.sql：9 张表）
+tests/         pytest（批 1：48 用例）
+deploy/        docker-compose（PG16 + API）
 docs/          adr / design / contracts / runbooks
+prototype/     控制台原型（3 份 HTML）+ 调研 + 决策单
 ```
 
 ---
@@ -92,9 +105,19 @@ docs/          adr / design / contracts / runbooks
 
 ---
 
-## 开工前必办
+## 快速开始（批 1）
 
-见 [0003 §4](<./docs/design/0003-开发环境就绪度评估.md>)，共 6 项。其中硬阻塞 2 项：
+```bash
+# 建库（需要 createdb 权限）
+psql -U postgres -c "CREATE USER unicore WITH PASSWORD 'unicore';"
+psql -U postgres -c "CREATE DATABASE unicore OWNER unicore;"
+psql -U unicore -d unicore -f db/init/001_init.sql
 
-1. 开发 Linux 主机（`192.168.23.249`）的 Docker 组权限；
-2. 本仓库初始化完成。
+cp .env.example .env
+pytest -q                                   # 纯单元测试，不需要数据库
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+健康检查：`GET /healthz`。接口文档：`/docs`（管理端 `/api/admin/v1/runtime/*`，节点 `/api/v1/runtime/nodes/*`）。
+
+批 2 才开始搬 Node Agent；批 1 不含容器创建。
