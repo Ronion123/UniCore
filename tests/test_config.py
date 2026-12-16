@@ -56,6 +56,15 @@ def test_settings_has_all_attributes_used_by_agent_and_control_plane():
         "runtime_memory_mb",
         "runtime_headless_cpu",
         "runtime_headless_memory_mb",
+        # 批 3：平台开放 API 与回调
+        "platform_api_enabled",
+        "idempotency_ttl_hours",
+        "platform_jwt_leeway_seconds",
+        "webhook_enabled",
+        "webhook_poll_seconds",
+        "webhook_timeout_seconds",
+        "webhook_max_attempts",
+        "webhook_batch_size",
     ]
     missing = [name for name in required if not hasattr(settings, name)]
     assert missing == [], f"Settings 缺少字段：{missing}"

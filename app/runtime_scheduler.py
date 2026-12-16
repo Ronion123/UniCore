@@ -27,6 +27,7 @@ from .runtime_agent_client import upsert_instance as agent_upsert_instance
 from .runtime_events import record_event
 from .runtime_nodes import allocate, release
 from .runtime_quota import ACTIVE_STATUSES
+from .runtime_webhooks import enqueue_for_session
 
 logger = logging.getLogger("unicore.scheduler")
 
@@ -281,13 +282,19 @@ def _metadata(instance: Instance, workspace_subdir: str) -> dict:
 
 
 def _mark_session_active(db: Session, instance: Instance, now: datetime) -> None:
-    """实例分发成功后，把会话置为 active 并同步过期时间。"""
+    """实例分发成功后，把会话置为 active 并同步过期时间；随后发 session.ready 回调。"""
     session = db.get(SessionRow, instance.session_id)
     if session is None:
         return
     if session.status in ("pending", "active"):
         session.status = "active"
     session.expires_at = now + timedelta(seconds=session.ttl_seconds)
+    enqueue_for_session(
+        db,
+        session,
+        "session.ready",
+        {"status": "RUNNING", "instance_no": instance.instance_no},
+    )
 
 
 def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
@@ -349,6 +356,14 @@ def _dispatch_failed(instance_id: uuid.UUID, candidate: NodeCandidate, exc: Exce
             instance.node_id = None
             instance.status = "failed"
             instance.stopped_at = _now()
+            session = db.get(SessionRow, instance.session_id)
+            if session is not None:
+                session.status = "failed"
+                session.closed_at = _now()
+                session.closed_reason = "failed"
+                enqueue_for_session(
+                    db, session, "session.failed", {"reason": instance.last_error or "dispatch_failed"}
+                )
         else:
             # 保留 node_id 与分配账：下一轮对同一节点做幂等重试
             instance.status = QUEUED
@@ -387,6 +402,12 @@ def recover_stale(db: Session) -> int:
             instance.node_id = None
             instance.status = "failed"
             instance.stopped_at = now
+            session = db.get(SessionRow, instance.session_id)
+            if session is not None and session.status not in ("failed", "closed", "expired"):
+                session.status = "failed"
+                session.closed_at = now
+                session.closed_reason = "failed"
+                enqueue_for_session(db, session, "session.failed", {"reason": "dispatch_timeout"})
         else:
             instance.status = QUEUED
         recovered += 1

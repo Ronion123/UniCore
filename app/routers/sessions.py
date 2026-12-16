@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from ..auth import require_admin
 from ..db import get_db
 from ..models import Instance, Session as SessionRow
+from ..runtime_platforms import PlatformQuotaError
 from ..runtime_quota import QuotaExceeded
 from ..runtime_sessions import (
     SessionError,
@@ -68,6 +69,8 @@ def _session_out(db: Session, session: SessionRow) -> SessionOut:
 
 def _error(exc: Exception) -> HTTPException:
     if isinstance(exc, QuotaExceeded):
+        return HTTPException(exc.status_code, exc.detail())
+    if isinstance(exc, PlatformQuotaError):
         return HTTPException(exc.status_code, exc.detail())
     return HTTPException(getattr(exc, "status_code", 400), str(exc))
 

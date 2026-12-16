@@ -197,13 +197,13 @@ class NodeListOut(BaseModel):
 
 
 class SessionCreateIn(BaseModel):
-    """管理端创建会话（批 2 内部接口；批 3 平台 API 会复用同一组字段）。"""
+    """管理端创建会话（批 2 内部接口；批 3 起也支持按模板创建）。"""
 
     name: str = Field(default="", max_length=200)
     external_user_id: str = Field(min_length=1, max_length=100)
     external_ref: dict[str, Any] = Field(default_factory=dict)
     template_code: str | None = Field(default=None, max_length=120)
-    image_version_id: uuid.UUID
+    image_version_id: uuid.UUID | None = None
     resource_profile_id: uuid.UUID | None = None
     runtime_class: Literal["interactive_desktop", "headless", "batch"] = "interactive_desktop"
     cpu: int | None = Field(default=None, ge=1, le=16)
@@ -263,3 +263,253 @@ class LogsOut(BaseModel):
     content: str = ""
     size: int = 0
     truncated: bool = False
+
+
+# ============================ 模板（批 3）============================
+
+
+class TemplateCreateIn(BaseModel):
+    code: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = None
+    runtime_type: Literal["docker"] = "docker"
+
+
+class TemplateUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = None
+    runtime_type: Literal["docker"] | None = None
+
+
+class TemplateReleaseCreateIn(BaseModel):
+    version: str = Field(min_length=1, max_length=40)
+    image_version_id: uuid.UUID
+    cpu: int | None = Field(default=None, ge=1, le=16)
+    memory_mb: int | None = Field(default=None, ge=1024, le=32768)
+    runtime_class: Literal["interactive_desktop", "headless", "batch"] = "interactive_desktop"
+    allow_reset: bool = False
+    notes: str | None = None
+
+
+class TemplateReleaseOut(ORM):
+    id: uuid.UUID
+    template_id: uuid.UUID
+    version: str
+    image_version_id: uuid.UUID | None = None
+    image_ref: str
+    image_digest: str | None = None
+    cpu: int
+    memory_mb: int
+    runtime_class: str
+    allow_reset: bool
+    notes: str | None = None
+    status: str
+    published_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TemplateOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    description: str | None = None
+    runtime_type: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    releases: list[TemplateReleaseOut] = Field(default_factory=list)
+    latest_release: TemplateReleaseOut | None = None
+    authorized_platform_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class TemplateListOut(BaseModel):
+    items: list[TemplateOut]
+    total: int
+
+
+class TemplateAuthorizeIn(BaseModel):
+    platform_id: uuid.UUID
+
+
+class TemplateAuthorizationOut(ORM):
+    id: uuid.UUID
+    template_id: uuid.UUID
+    platform_id: uuid.UUID
+    created_at: datetime
+
+
+# ============================ 业务平台（批 3）============================
+
+
+class PlatformCreateIn(BaseModel):
+    code: str = Field(min_length=2, max_length=60)
+    name: str = Field(min_length=1, max_length=120)
+    callback_url: str | None = Field(default=None, max_length=500)
+
+
+class PlatformUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    callback_url: str | None = Field(default=None, max_length=500)
+    status: Literal["active", "disabled"] | None = None
+
+
+class PlatformOut(ORM):
+    id: uuid.UUID
+    code: str
+    name: str
+    callback_url: str | None = None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlatformCreateOut(BaseModel):
+    platform: PlatformOut
+    webhook_secret: str
+
+
+class PlatformListOut(BaseModel):
+    items: list[PlatformOut]
+    total: int
+
+
+class PlatformCredentialCreateIn(BaseModel):
+    kid: str = Field(min_length=1, max_length=80)
+    public_key_pem: str = Field(min_length=32)
+
+
+class PlatformCredentialOut(ORM):
+    id: uuid.UUID
+    platform_id: uuid.UUID
+    kid: str
+    algorithm: str
+    status: str
+    created_at: datetime
+    revoked_at: datetime | None = None
+
+
+class PlatformQuotaIn(BaseModel):
+    max_sessions: int = Field(ge=0, le=100000)
+    max_desktops: int = Field(ge=0, le=100000)
+    max_headless: int = Field(ge=0, le=100000)
+    max_cpu: int = Field(default=0, ge=0, le=100000)
+    max_memory_mb: int = Field(default=0, ge=0, le=100000000)
+
+
+class PlatformQuotaOut(ORM):
+    platform_id: uuid.UUID
+    max_sessions: int
+    max_desktops: int
+    max_headless: int
+    max_cpu: int
+    max_memory_mb: int
+
+
+class PlatformDetailOut(BaseModel):
+    platform: PlatformOut
+    credentials: list[PlatformCredentialOut] = Field(default_factory=list)
+    quota: PlatformQuotaOut | None = None
+
+
+# ============================ 业务平台开放 API（批 3）============================
+
+
+class ResourceOverrideIn(BaseModel):
+    cpu_cores: float | None = Field(default=None, ge=0.5, le=16)
+    memory_mb: int | None = Field(default=None, ge=1024, le=32768)
+
+
+class PlatformSessionCreateIn(BaseModel):
+    template_code: str = Field(min_length=2, max_length=80)
+    external_user_id: str | None = Field(default=None, max_length=100)
+    session_name: str | None = Field(default=None, max_length=200)
+    external_ref: dict[str, Any] = Field(default_factory=dict)
+    ttl_minutes: int | None = Field(default=None, ge=5, le=480)
+    resource_override: ResourceOverrideIn | None = None
+    # 阶段 1 按 1:1 使用；传多个实例会在服务端拒绝（A② 再做多实例编排）
+    instances: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PlatformSessionAccepted(BaseModel):
+    session_no: str
+    instance_no: str
+    status: str
+
+
+class PlatformInstanceOut(BaseModel):
+    instance_no: str
+    name: str
+    status: str
+    runtime_type: str
+    cpu_cores: int
+    memory_mb: int
+    created_at: datetime
+    started_at: datetime | None = None
+
+
+class PlatformSessionOut(BaseModel):
+    session_no: str
+    status: str
+    session_name: str | None = None
+    external_user_id: str
+    external_ref: dict[str, Any] = Field(default_factory=dict)
+    template_code: str | None = None
+    ttl_minutes: int
+    created_at: datetime
+    expires_at: datetime | None = None
+    instances: list[PlatformInstanceOut] = Field(default_factory=list)
+
+
+class PlatformAccessEntry(BaseModel):
+    instance_no: str
+    kind: Literal["terminal", "desktop"]
+    url: str
+    ticket_expires_at: datetime
+    readonly: bool = False
+
+
+class PlatformAccessOut(BaseModel):
+    session_no: str
+    entries: list[PlatformAccessEntry] = Field(default_factory=list)
+
+
+class PlatformTemplateReleaseOut(BaseModel):
+    version: str
+    cpu_cores: int
+    memory_mb: int
+    runtime_class: str
+    allow_reset: bool
+
+
+class PlatformTemplateOut(BaseModel):
+    template_code: str
+    template_id: uuid.UUID
+    name: str
+    description: str | None = None
+    runtime_type: str
+    version: str | None = None
+    default_resource: PlatformTemplateReleaseOut | None = None
+    allow_reset: bool = False
+    access_kinds: list[str] = Field(default_factory=lambda: ["desktop"])
+
+
+class PlatformTemplateListOut(BaseModel):
+    items: list[PlatformTemplateOut]
+    total: int
+
+
+class PlatformAvailabilityTemplate(BaseModel):
+    template_code: str
+    can_create: bool
+    reason: str | None = None
+
+
+class PlatformAvailabilityOut(BaseModel):
+    templates: list[PlatformAvailabilityTemplate] = Field(default_factory=list)
+    platform_quota: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlatformDeleteOut(BaseModel):
+    session_no: str
+    status: str

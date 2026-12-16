@@ -38,8 +38,10 @@ from .runtime_agent_client import (
 )
 from .runtime_events import record_event
 from .runtime_nodes import allocate as allocate_node, release as release_node
+from .runtime_platforms import PlatformQuotaError, reserve_platform
 from .runtime_quota import actor_key, reserve
 from .runtime_security import build_vnc_url, sign_access_token
+from .runtime_templates import TemplateError, get_release, get_template, is_authorized, resolve_release
 
 ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
 TERMINAL_STATUSES = ("stopped", "failed", "expired", "deleted")
@@ -162,59 +164,100 @@ def create_session(
     *,
     name: str,
     external_user_id: str,
-    image_version_id: uuid.UUID,
-    resource_profile_id: uuid.UUID | None = None,
+    image_version_id: uuid.UUID | None = None,
     template_code: str | None = None,
+    template_release_id: uuid.UUID | None = None,
+    platform_id: uuid.UUID | None = None,
+    resource_profile_id: uuid.UUID | None = None,
     external_ref: dict | None = None,
-    runtime_class: str = "interactive_desktop",
+    runtime_class: str | None = None,
     cpu: int | None = None,
     memory_mb: int | None = None,
     ttl_minutes: int | None = None,
     actor: str = SERVICE_ACTOR,
 ) -> tuple[SessionRow, list[Instance]]:
-    """创建会话 + 工作区 + 实例（queued）。调用方负责提交事务。"""
+    """创建会话 + 工作区 + 实例（queued）。调用方负责提交事务。
+
+    两种入口：
+    - 业务平台：``template_code``（必须已授权）；规格/运行时形态取模板发布版本，可用 ``cpu/memory_mb`` 覆盖；
+    - 管理端内部：``image_version_id`` 直选镜像版本；或同样走 ``template_code``。
+    """
     now = _now()
     actor_id = actor_key(external_user_id)
     if not str(external_user_id or "").strip():
         raise SessionError("external_user_id 不能为空", status_code=422)
 
-    # 1) 配额预留（同一 actor 并发创建用 advisory lock 串行化；不足则 403）
-    reserve(db, actor_id, runtime_class)
+    # 1) 模板解析（若提供）
+    release = None
+    template = None
+    if template_release_id is not None:
+        release = get_release(db, template_release_id)
+        if release.status != "published":
+            raise SessionError("模板版本未发布", status_code=422)
+        template = get_template(db, release.template_id)
+        if platform_id is not None and not is_authorized(db, template.id, platform_id):
+            raise SessionError("模板未授权给该平台", status_code=403)
+    elif image_version_id is None and template_code:
+        try:
+            template, release = resolve_release(db, template_code=template_code, platform_id=platform_id)
+        except TemplateError as exc:
+            raise SessionError(str(exc), status_code=exc.status_code) from exc
+    elif image_version_id is None:
+        raise SessionError("缺少模板或镜像版本", status_code=422)
 
-    # 2) 镜像版本必须存在且已发布
-    version = db.get(ImageVersion, image_version_id)
-    if version is None or version.status != "published":
-        raise SessionError("镜像版本不存在或未发布", status_code=422)
-    image = db.get(Image, version.image_id)
-    if image is None or image.deleted_at is not None or image.status != "published":
-        raise SessionError("镜像未发布或已删除", status_code=422)
+    # 2) 运行时形态与默认规格
+    resolved_class = runtime_class or (release.runtime_class if release else "interactive_desktop")
 
-    # 3) 规格：显式覆盖 > 资源规格 > 系统默认
+    # 3) 镜像
+    if release is not None:
+        version = db.get(ImageVersion, release.image_version_id) if release.image_version_id else None
+        image_ref = release.image_ref
+        image_version_id = release.image_version_id
+    else:
+        version = db.get(ImageVersion, image_version_id)
+        if version is None or version.status != "published":
+            raise SessionError("镜像版本不存在或未发布", status_code=422)
+        image = db.get(Image, version.image_id)
+        if image is None or image.deleted_at is not None or image.status != "published":
+            raise SessionError("镜像未发布或已删除", status_code=422)
+        image_ref = version.image_ref
+
+    # 4) 规格：显式覆盖 > 资源规格 > 模板发布版本 > 系统默认
     profile = None
     if resource_profile_id is not None:
         profile = db.get(ResourceProfile, resource_profile_id)
         if profile is None or profile.deleted_at is not None or not profile.enabled:
             raise SessionError("资源规格不存在或未启用", status_code=422)
-    default_cpu = settings.runtime_headless_cpu if runtime_class == "headless" else settings.runtime_cpu
-    default_mem = settings.runtime_headless_memory_mb if runtime_class == "headless" else settings.runtime_memory_mb
-    resolved_cpu = int(cpu or (profile.cpu if profile else default_cpu))
-    resolved_mem = int(memory_mb or (profile.memory_mb if profile else default_mem))
+    default_cpu = settings.runtime_headless_cpu if resolved_class == "headless" else settings.runtime_cpu
+    default_mem = settings.runtime_headless_memory_mb if resolved_class == "headless" else settings.runtime_memory_mb
+    base_cpu = profile.cpu if profile else (release.cpu if release else default_cpu)
+    base_mem = profile.memory_mb if profile else (release.memory_mb if release else default_mem)
+    resolved_cpu = int(cpu if cpu is not None else base_cpu)
+    resolved_mem = int(memory_mb if memory_mb is not None else base_mem)
     if resolved_cpu < 1 or resolved_mem < 1024:
         raise SessionError("规格不合法", status_code=422)
+    if resolved_cpu > settings.runtime_max_cpu_per_session or resolved_mem > settings.runtime_max_memory_mb_per_session:
+        raise SessionError("规格超过单实例上限", status_code=422)
 
-    # 4) TTL：默认 / 上限
+    # 5) 配额：平台级 + 外部用户级（平台级不足 → 429；用户级不足 → 403）
+    reserve_platform(db, platform_id, resolved_class, resolved_cpu, resolved_mem)
+    reserve(db, actor_id, resolved_class)
+
+    # 6) TTL：默认 / 上限
     ttl = int(ttl_minutes or settings.runtime_default_ttl_minutes)
     ttl = max(5, min(ttl, settings.runtime_max_ttl_minutes))
     expires_at = now + timedelta(minutes=ttl)
 
-    # 5) 会话 / 工作区 / 实例
+    # 7) 会话 / 工作区 / 实例
     session = SessionRow(
         id=uuid.uuid4(),
         session_no=_next_session_no(db, now),
         name=(name or "环境会话").strip()[:200],
         external_user_id=actor_id,
         external_ref=external_ref or {},
-        template_code=(template_code or "").strip() or None,
+        template_code=(template.code if template is not None else (template_code or "").strip() or None),
+        template_release_id=release.id if release is not None else None,
+        platform_id=platform_id,
         status="pending",
         ttl_seconds=ttl * 60,
         expires_at=expires_at,
@@ -240,13 +283,13 @@ def create_session(
         session_id=session.id,
         name=session.name,
         runtime_type="docker",
-        image_version_id=version.id,
-        image_ref=version.image_ref,
+        image_version_id=image_version_id,
+        image_ref=image_ref,
         cpu=resolved_cpu,
         memory_mb=resolved_mem,
         cpu_request=resolved_cpu,
         memory_mb_request=resolved_mem,
-        runtime_class=runtime_class,
+        runtime_class=resolved_class,
         quota_units=1,
         workspace_id=workspace.id,
         status="queued",
@@ -264,10 +307,13 @@ def create_session(
         {
             "session_no": session.session_no,
             "instance_no": instance.instance_no,
-            "image_version_id": str(version.id),
+            "image_ref": image_ref,
+            "template_code": session.template_code,
+            "template_release_id": str(release.id) if release is not None else None,
+            "platform_id": str(platform_id) if platform_id else None,
             "cpu": resolved_cpu,
             "memory_mb": resolved_mem,
-            "runtime_class": runtime_class,
+            "runtime_class": resolved_class,
         },
         actor=actor_id,
     )
@@ -315,16 +361,21 @@ def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -
             continue
         if instance.status not in ("stopped", "failed"):
             continue
-        if instance.node_id is None:
-            raise SessionError("实例没有可用节点，请重新申请环境", status_code=409)
         request_cpu = int(instance.cpu_request or instance.cpu)
         request_mem = int(instance.memory_mb_request or instance.memory_mb)
-        if not allocate_node(db, instance.node_id, request_cpu, request_mem):
-            raise SessionError("节点容量不足，无法启动", status_code=409)
+        allocated = False
+        if instance.node_id is not None:
+            if not allocate_node(db, instance.node_id, request_cpu, request_mem):
+                raise SessionError("节点容量不足，无法启动", status_code=409)
+            allocated = True
+        elif settings.runtime_multi_node:
+            # 多节点模式下必须回原节点；单机模式无节点分配账，直接启动
+            raise SessionError("实例没有可用节点，请重新申请环境", status_code=409)
         try:
             agent_start_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
         except RuntimeAgentError as exc:
-            release_node(db, instance.node_id, request_cpu, request_mem)
+            if allocated and instance.node_id is not None:
+                release_node(db, instance.node_id, request_cpu, request_mem)
             instance.last_error = str(exc)[:2000]
             db.commit()
             raise SessionError(str(exc), status_code=exc.status_code) from exc

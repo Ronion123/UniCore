@@ -71,10 +71,14 @@ try:
             break
         except Exception:
             time.sleep(1)
-    sql = "\n".join(l for l in (ROOT / "db/init/001_init.sql").read_text(encoding="utf-8").splitlines() if not l.strip().startswith("--"))
-    with conn.cursor() as cur:
-        for st in [s.strip() for s in sql.split(";") if s.strip()]:
-            cur.execute(st)
+    for sql_name in ("001_init.sql", "002_batch3.sql"):
+        sql = "\n".join(
+            l for l in (ROOT / "db/init" / sql_name).read_text(encoding="utf-8").splitlines()
+            if not l.strip().startswith("--")
+        )
+        with conn.cursor() as cur:
+            for st in [s.strip() for s in sql.split(";") if s.strip()]:
+                cur.execute(st)
     conn.commit()
     conn.close()
     print("== schema ready ==")

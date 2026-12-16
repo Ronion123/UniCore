@@ -1,20 +1,35 @@
 openapi: 3.1.0
 info:
   title: UniCore · 业务平台开放 API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     业务平台（teachos / embodied-sim / adp / iap）调用 UniCore 的唯一入口。
+    实现状态：**批 3 已实现**（模板层、平台 RS256 验签、会话生命周期、访问入口、可用性、回调）。
 
     ## 三条硬约束
-    1. **只持有 `session_no` 与 `template_id`**——响应中不出现 `container_id`、`vmid`、
+    1. **只持有 `session_no` 与 `template_code`**——响应中不出现 `container_id`、`vmid`、
        `node_ip`、`vnc_port`、`image_digest`；这些是 UniCore 内部实现。
     2. **认证用平台私钥签发的 RS256 JWT**，UniCore 用登记的公钥验签；
-       平台不能获得管理员权限。
-    3. **写操作必须带 `Idempotency-Key`**，24 小时内重放返回同一结果。
+       `iss` = 平台 code，`sub` = 外部用户 ID；平台不能获得管理员权限。
+    3. **写操作带 `Idempotency-Key`**，24h 内同键同内容返回同一会话；同键不同内容 → 409。
 
-    ## 与基线 §6.3 的差异
-    - 新增 `POST /sessions/{session_no}/reset`（重置为初始态；Workspace 数据保留，见基线 §3.4.1）；
-    - 新增 `POST /sessions/{session_no}/resume`（若未来运行时支持 PAUSE 能力）。
+    ## 错误响应格式（当前实现）
+    FastAPI 默认包络：`{"detail": {"code": "...", "message": "..."}}`；
+    配额类错误额外带 `reason` / `used` / `limit`：
+    `{"detail": {"code": "UC-4290", "reason": "platform_containers", "message": "...", "used": 1, "limit": 1}}`。
+    常见 code：`UC-4010/4013` 认证失败、`UC-4030/4031` 授权失败、`UC-4040` 不存在、
+    `UC-4091` 幂等冲突、`UC-4220/4221` 语义不可执行、`UC-4290` 配额。
+
+    ## 与 v1.0 草案的差异（实现对齐）
+    - 不返回 `task_no`，也不提供 `/tasks/{task_no}`：当前无异步任务表，以 `session_no` 轮询 + 回调为准；
+    - 不提供 `POST /sessions/{no}/reset`（A② 再做；模板的 `allow_reset` 字段已预留）；
+    - 阶段 1 一个会话只创建一个实例（`instances` 传多个 → 422）；
+    - `GET /sessions/{no}` 的状态为 `PENDING / ACTIVE / CLOSED / EXPIRED / FAILED`。
+
+    ## 回调（UniCore → 业务平台）
+    `POST {callback_url}`，头 `X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`，
+    `X-Request-Id: <event_id>`；2xx 成功；失败按 10s/30s/2m/10m/30m/2h 退避重试 6 次后置 failed。
+    事件：`session.ready` / `session.failed` / `session.expired`。平台按 `event_id` 幂等。
 servers:
   - url: '{baseUrl}/api/v1'
     description: 业务平台 API
@@ -27,9 +42,7 @@ tags:
   - name: sessions
     description: 会话生命周期（业务平台唯一持有的标识是 session_no）
   - name: templates
-    description: 模板查询（release 级信息）
-  - name: tasks
-    description: 异步任务
+    description: 模板查询（release 级信息，不含 digest）
   - name: resources
     description: 资源预检
 
@@ -37,10 +50,10 @@ paths:
   /sessions:
     post:
       tags: [sessions]
-      summary: 申请环境（异步）
+      summary: 申请环境
       description: |
-        创建会话并返回 `task_no`。真正创建实例由后台任务推进，
-        完成后通过回调 `session.ready` 通知，或轮询 `GET /sessions/{session_no}`。
+        按 `template_code` 创建会话（模板必须已授权给本平台、且存在已发布版本）。
+        创建后实例进入队列，异步调度；`session.ready` 回调或轮询 `GET /sessions/{session_no}` 获知就绪。
       operationId: createSession
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -56,27 +69,10 @@ paths:
                 summary: 最小请求
                 value:
                   template_code: ros2-jazzy-basic
-                  external_user_id: student_001
                   session_name: ROS2 机器人实训
                   external_ref:
                     course_id: c_001
                     class_id: cl_001
-                    task_id: t_001
-              multi_instance:
-                summary: 一个会话两个实例
-                value:
-                  template_code: ros2-jazzy-basic
-                  external_user_id: student_001
-                  session_name: ROS2 机器人实训
-                  instances:
-                    - template_code: ros2-jazzy-basic
-                      resource_override:
-                        cpu_cores: 4
-                        memory_mb: 8192
-                    - template_code: ros2-viz
-                      resource_override:
-                        cpu_cores: 2
-                        memory_mb: 4096
       responses:
         '202':
           description: 已受理
@@ -114,11 +110,10 @@ paths:
                 $ref: '#/components/schemas/Session'
         '404':
           $ref: '#/components/responses/NotFound'
-
     delete:
       tags: [sessions]
       summary: 释放会话
-      description: 释放会话下的实例；`retain_workspace=true` 时工作区按保留策略留存。
+      description: 释放会话下实例；默认保留工作区（`retain_workspace=true`）。
       operationId: deleteSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
@@ -133,10 +128,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionAccepted'
-        '409':
-          $ref: '#/components/responses/Conflict'
-
+                $ref: '#/components/schemas/SessionDeleted'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /sessions/{session_no}/start:
     post:
@@ -147,30 +141,30 @@ paths:
         - $ref: '#/components/parameters/SessionNo'
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       responses:
-        '202':
-          description: 已受理
+        '200':
+          description: 会话状态
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionAccepted'
+                $ref: '#/components/schemas/Session'
         '409':
           $ref: '#/components/responses/Conflict'
 
   /sessions/{session_no}/stop:
     post:
       tags: [sessions]
-      summary: 停止会话（数据保留）
+      summary: 停止会话（容器停止，工作区保留）
       operationId: stopSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       responses:
-        '202':
-          description: 已受理
+        '200':
+          description: 会话状态
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionAccepted'
+                $ref: '#/components/schemas/Session'
         '409':
           $ref: '#/components/responses/Conflict'
 
@@ -183,53 +177,19 @@ paths:
         - $ref: '#/components/parameters/SessionNo'
         - $ref: '#/components/parameters/IdempotencyKeyRequired'
       responses:
-        '202':
-          description: 已受理
+        '200':
+          description: 会话状态
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SessionAccepted'
-
-  /sessions/{session_no}/reset:
-    post:
-      tags: [sessions]
-      summary: 重置实例为初始态
-      description: |
-        **语义：系统盘回到初始状态；Workspace 数据盘不动。**
-        模板必须声明 `allow_reset`。Docker 为"删除容器 + 同镜像重建 + 挂回同一 Workspace"。
-        见基线 §3.4.1。
-      operationId: resetSession
-      parameters:
-        - $ref: '#/components/parameters/SessionNo'
-        - $ref: '#/components/parameters/IdempotencyKeyRequired'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                instance_no:
-                  type: string
-                  description: 指定只重置某个实例；省略则重置会话下全部实例
-                  example: uc-i-0431
-      responses:
-        '202':
-          description: 已受理
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionAccepted'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
+                $ref: '#/components/schemas/Session'
 
   /sessions/{session_no}/access:
     get:
       tags: [sessions]
       summary: 获取访问入口与一次性凭证
       description: |
-        返回浏览器可用的访问入口（终端 / 桌面）。凭证是短时票据，
-        平台不得缓存或长期持有。
+        返回浏览器可用的桌面入口。票据是短时凭证（默认 15 分钟），平台不得缓存或长期持有。
       operationId: getSessionAccess
       parameters:
         - $ref: '#/components/parameters/SessionNo'
@@ -253,14 +213,9 @@ paths:
     get:
       tags: [templates]
       summary: 查询本平台有权使用的模板
-      description: 只返回已发布 release 级信息；不含镜像 digest 等内部字段。
+      description: 只返回已授权 + 已发布的模板；release 级信息，不含 digest。
       operationId: listTemplates
       parameters:
-        - name: runtime_type
-          in: query
-          schema:
-            type: string
-            enum: [docker, proxmox]
         - name: page
           $ref: '#/components/parameters/Page'
         - name: page_size
@@ -273,33 +228,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/TemplateList'
 
-  /tasks/{task_no}:
-    get:
-      tags: [tasks]
-      summary: 查询异步任务
-      operationId: getTask
-      parameters:
-        - name: task_no
-          in: path
-          required: true
-          schema:
-            type: string
-          example: T20261216-0001
-      responses:
-        '200':
-          description: 任务状态
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Task'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
   /resources/availability:
     get:
       tags: [resources]
       summary: 资源预检
-      description: 按 request/limit 双口径返回可用量；用于平台在发起前提示"能否开"。
+      description: 返回本平台已授权模板的可用性，以及平台配额占用。
       operationId: getAvailability
       parameters:
         - name: template_code
@@ -320,7 +253,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: RS256；平台私钥签发，UniCore 用登记公钥验签。iss = 平台 ID，sub = 外部用户 ID。
+      description: RS256；平台私钥签发，UniCore 用登记公钥验签。iss = 平台 code，sub = 外部用户 ID。
 
   parameters:
     SessionNo:
@@ -330,27 +263,26 @@ components:
       schema:
         type: string
       example: S20261216-0001
-      description: 业务平台唯一持有的会话标识
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: false
       schema:
         type: string
-      description: 幂等键（24h 窗口）；建议所有写操作携带
+      description: 幂等键（24h 窗口）；推荐所有写操作携带
     IdempotencyKeyRequired:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
       schema:
         type: string
+      description: 幂等键；启动/停止/重启同样接受，重复调用不会重复创建
     RequestId:
       name: X-Request-Id
       in: header
       required: false
       schema:
         type: string
-      description: 全链路追踪；缺省由 UniCore 生成并回传
     Page:
       name: page
       in: query
@@ -398,13 +330,13 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Unprocessable:
-      description: 语义不可执行（UC-422x）：能力不支持 / 资源不足 / 策略拒绝
+      description: 语义不可执行（UC-422x）
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
     TooManyRequests:
-      description: 限流 / 配额（UC-429x）
+      description: 配额 / 限流（UC-4290；detail.reason 说明维度：platform_* 或 actor_*）
       content:
         application/json:
           schema:
@@ -413,20 +345,19 @@ components:
   schemas:
     SessionCreateRequest:
       type: object
-      required: [template_code, external_user_id]
+      required: [template_code]
       properties:
         template_code:
           type: string
-          description: 模板编码（已发布的 release）
+          description: 模板编码（须已授权给本平台且已发布）
           example: ros2-jazzy-basic
         external_user_id:
           type: string
-          description: 业务平台内的用户标识（UniCore 不建账号）
+          description: 业务平台内用户标识；若传，必须与凭证 `sub` 一致（缺省取 `sub`）
           example: student_001
         session_name:
           type: string
           maxLength: 200
-          example: ROS2 机器人实训
         external_ref:
           type: object
           description: 平台自定义关联字段，原样保存、原样回传；UniCore 不解析语义
@@ -435,7 +366,6 @@ components:
           example:
             course_id: c_001
             class_id: cl_001
-            task_id: t_001
         ttl_minutes:
           type: integer
           minimum: 5
@@ -445,19 +375,14 @@ components:
           $ref: '#/components/schemas/ResourceOverride'
         instances:
           type: array
-          description: 可选；一个会话挂多个实例（缺省为一个，使用 template_code）
+          maxItems: 1
+          description: 预留；阶段 1 只支持 1 个实例（传多个 → 422）
           items:
             type: object
-            required: [template_code]
-            properties:
-              template_code:
-                type: string
-              resource_override:
-                $ref: '#/components/schemas/ResourceOverride'
 
     ResourceOverride:
       type: object
-      description: 覆盖模板默认规格；受平台配额上限约束
+      description: 覆盖模板默认规格；受平台配额与单实例上限约束
       properties:
         cpu_cores:
           type: number
@@ -465,26 +390,33 @@ components:
           example: 4
         memory_mb:
           type: integer
-          minimum: 256
+          minimum: 1024
           example: 8192
 
     SessionAccepted:
       type: object
-      required: [session_no, task_no, status]
+      required: [session_no, instance_no, status]
       properties:
         session_no:
           type: string
           example: S20261216-0001
-        task_no:
+        instance_no:
           type: string
-          example: T20261216-0001
+          example: uc-i-0001
         status:
           type: string
-          enum: [PENDING, PENDING_AND_QUEUED]
+          enum: [PENDING]
           example: PENDING
-        message:
+
+    SessionDeleted:
+      type: object
+      required: [session_no, status]
+      properties:
+        session_no:
           type: string
-          example: 实验环境正在创建
+        status:
+          type: string
+          enum: [CLOSED]
 
     Session:
       type: object
@@ -524,23 +456,23 @@ components:
       properties:
         instance_no:
           type: string
-          example: uc-i-0431
-        status:
-          type: string
-          enum: [CREATING, RUNNING, STOPPED, PAUSED, RESETTING, FAILED, DELETED]
-        runtime_type:
-          type: string
-          enum: [docker, proxmox]
+          example: uc-i-0001
         name:
           type: string
-          example: ros2-lab-01
+        status:
+          type: string
+          enum: [CREATING, RUNNING, PAUSED, STOPPED, FAILED, EXPIRED, DELETED]
+        runtime_type:
+          type: string
+          enum: [docker]
         cpu_cores:
-          type: number
+          type: integer
         memory_mb:
           type: integer
-        workspace_retained:
-          type: boolean
         created_at:
+          type: string
+          format: date-time
+        started_at:
           type: string
           format: date-time
 
@@ -559,7 +491,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [terminal, desktop]
+                enum: [desktop, terminal]
               url:
                 type: string
                 description: 一次性票据入口；短时有效
@@ -594,42 +526,29 @@ components:
           type: string
         runtime_type:
           type: string
-          enum: [docker, proxmox]
+          enum: [docker]
         version:
           type: string
-          example: 1.4.0
+          example: 1.0.0
         default_resource:
-          $ref: '#/components/schemas/ResourceOverride'
+          type: object
+          properties:
+            version:
+              type: string
+            cpu_cores:
+              type: integer
+            memory_mb:
+              type: integer
+            runtime_class:
+              type: string
+            allow_reset:
+              type: boolean
         allow_reset:
           type: boolean
         access_kinds:
           type: array
           items:
             type: string
-            enum: [terminal, desktop]
-
-    Task:
-      type: object
-      required: [task_no, type, status]
-      properties:
-        task_no:
-          type: string
-        type:
-          type: string
-          enum: [session.create, session.reset, session.start, session.stop, session.delete]
-        status:
-          type: string
-          enum: [PENDING, RUNNING, SUCCEEDED, FAILED, TIMEOUT]
-        session_no:
-          type: string
-        error:
-          $ref: '#/components/schemas/Error'
-        created_at:
-          type: string
-          format: date-time
-        started_at:
-          type: string
-          format: date-time
 
     Availability:
       type: object
@@ -643,44 +562,51 @@ components:
                 type: string
               can_create:
                 type: boolean
-              queues:
-                type: integer
-                description: 当前排队数
               reason:
                 type: string
         platform_quota:
           type: object
           properties:
-            cpu_cores:
-              type: number
-            memory_mb:
+            sessions_used:
               type: integer
-            max_concurrent_sessions:
+            sessions_max:
               type: integer
-            used_sessions:
+            desktops_used:
+              type: integer
+            desktops_max:
+              type: integer
+            headless_used:
+              type: integer
+            headless_max:
               type: integer
 
     Error:
       type: object
-      required: [code, message]
+      required: [detail]
       properties:
-        code:
-          type: string
-          example: UC-4221
-        message:
-          type: string
-        request_id:
-          type: string
         detail:
           type: object
-          additionalProperties: true
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: UC-4290
+            reason:
+              type: string
+              description: 配额维度（如 platform_containers / actor_containers）
+            message:
+              type: string
+            used:
+              type: integer
+            limit:
+              type: integer
 
     CallbackEvent:
       type: object
       description: |
         UniCore → 业务平台（POST 到平台登记的 callback_url）。
-        请求头：`X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`
-        按 `event_id` 幂等；指数退避重试 6 次（10s/30s/2m/10m/30m/2h）。
+        请求头：`X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`，
+        `X-Request-Id: <event_id>`。按 `event_id` 幂等；失败重试 6 次（10s/30s/2m/10m/30m/2h）。
       required: [event_id, event, session_no, occurred_at]
       properties:
         event_id:
@@ -691,7 +617,6 @@ components:
             - session.ready
             - session.failed
             - session.expired
-            - instance.status_changed
         session_no:
           type: string
         occurred_at:
@@ -702,3 +627,4 @@ components:
           additionalProperties: true
           example:
             status: RUNNING
+            instance_no: uc-i-0001

@@ -156,8 +156,13 @@ class Session(Base, TimestampMixin):
     # 平台传入的外部用户标识——配额、归属、审计的维度（UniCore 不建账号）
     external_user_id: Mapped[str] = mapped_column(String(100), nullable=False)
     external_ref: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    # 批 1 先用文本；模板表在批 3 落地后改为 template_release_id 外键
     template_code: Mapped[str | None] = mapped_column(String(120))
+    template_release_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("template_release.id", ondelete="SET NULL")
+    )
+    platform_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="SET NULL")
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     ttl_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=7200)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -290,3 +295,178 @@ Index(
     Session.status,
     postgresql_where=text("deleted_at IS NULL"),
 )
+
+
+# ============================ 模板（批 3）============================
+
+
+class Template(Base, TimestampMixin):
+    """环境模板：对业务平台暴露的稳定入口（按 code 引用）。"""
+
+    __tablename__ = "template"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    runtime_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="docker", server_default=text("'docker'")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", server_default=text("'draft'")
+    )
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TemplateRelease(Base, TimestampMixin):
+    """模板发布版本：发布后不可改，固定镜像引用与 digest。"""
+
+    __tablename__ = "template_release"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("template.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    image_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("image_version.id", ondelete="SET NULL")
+    )
+    # 发布时快照：镜像引用与 digest 固定，后续镜像版本变更不影响已发布模板
+    image_ref: Mapped[str] = mapped_column(String(300), nullable=False)
+    image_digest: Mapped[str | None] = mapped_column(String(80))
+    cpu: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    memory_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=8192)
+    runtime_class: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="interactive_desktop",
+        server_default=text("'interactive_desktop'"),
+    )
+    allow_reset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", server_default=text("'draft'")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = mapped_column(String(100))
+
+    __table_args__ = (Index("uq_template_release", "template_id", "version", unique=True),)
+
+
+class TemplateAuthorization(Base):
+    """模板授权给哪些业务平台使用。"""
+
+    __tablename__ = "template_authorization"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("template.id", ondelete="CASCADE"), nullable=False
+    )
+    platform_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (Index("uq_template_authorization", "template_id", "platform_id", unique=True),)
+
+
+# ============================ 业务平台接入（批 3）============================
+
+
+class Platform(Base, TimestampMixin):
+    """接入的业务平台。"""
+
+    __tablename__ = "platform"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    code: Mapped[str] = mapped_column(String(60), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    callback_url: Mapped[str | None] = mapped_column(String(500))
+    # 回调签名密钥（HMAC-SHA256）；创建平台时生成，仅创建/轮换时返回一次
+    webhook_secret: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default=text("'active'")
+    )
+
+
+class PlatformCredential(Base):
+    """平台验签公钥（RS256）。"""
+
+    __tablename__ = "platform_credential"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    platform_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="CASCADE"), nullable=False
+    )
+    kid: Mapped[str] = mapped_column(String(80), nullable=False)
+    public_key_pem: Mapped[str] = mapped_column(Text, nullable=False)
+    algorithm: Mapped[str] = mapped_column(String(16), nullable=False, default="RS256")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("uq_platform_credential_kid", "platform_id", "kid", unique=True),)
+
+
+class PlatformQuota(Base, TimestampMixin):
+    """平台级配额上限（同时在线实例数 / 规格上限）。"""
+
+    __tablename__ = "platform_quota"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    platform_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    max_sessions: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    max_desktops: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    max_headless: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    max_cpu: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class IdempotencyRecord(Base):
+    """平台写操作幂等记录（24h）。"""
+
+    __tablename__ = "idempotency_record"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    platform_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="CASCADE"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    session_no: Mapped[str] = mapped_column(String(40), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("uq_idempotency_platform_key", "platform_id", "idempotency_key", unique=True),)
+
+
+# ============================ 回调 webhook（批 3）============================
+
+
+class WebhookEvent(Base):
+    """回调事件投递队列（outbox）。"""
+
+    __tablename__ = "webhook_event"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    platform_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.id", ondelete="CASCADE"), nullable=False
+    )
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    session_no: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default=text("'pending'")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+Index("ix_webhook_event_due", WebhookEvent.status, WebhookEvent.next_attempt_at)
+Index("ix_template_release_status", TemplateRelease.template_id, TemplateRelease.status)
+Index("ix_idempotency_expires", IdempotencyRecord.expires_at)

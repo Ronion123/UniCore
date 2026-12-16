@@ -88,5 +88,19 @@ class Settings(BaseSettings):
     # 浏览器可见路径前缀（反代场景，如 /unicore）；空表示根路径
     public_base: str = ""
 
+    # ---- 业务平台开放 API（批 3）----
+    platform_api_enabled: bool = True
+    # Idempotency-Key 保留时长
+    idempotency_ttl_hours: int = 24
+    # 平台 JWT 校验允许的时钟偏差（秒）
+    platform_jwt_leeway_seconds: int = 60
+
+    # ---- 回调 webhook（批 3）----
+    webhook_enabled: bool = True
+    webhook_poll_seconds: int = 5
+    webhook_timeout_seconds: int = 10
+    webhook_max_attempts: int = 6
+    webhook_batch_size: int = 20
+
 
 settings = Settings()

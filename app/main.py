@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
 from .config import settings
-from .routers import catalog, nodes, sessions
+from .routers import catalog, nodes, openapi_platform, platforms, sessions, templates
 from .runtime_maintenance import maintenance_loop
 from .runtime_scheduler import scheduler_worker
+from .runtime_webhooks import webhook_loop
 
 
 @asynccontextmanager
@@ -19,6 +21,8 @@ async def lifespan(_: FastAPI):
             tasks.append(asyncio.create_task(scheduler_worker(index)))
     if settings.runtime_enabled:
         tasks.append(asyncio.create_task(maintenance_loop()))
+    if settings.webhook_enabled:
+        tasks.append(asyncio.create_task(webhook_loop()))
     try:
         yield
     finally:
@@ -37,9 +41,22 @@ app = FastAPI(
 
 # 管理端：/api/admin/v1/runtime/*
 app.include_router(catalog.router, prefix=settings.admin_prefix)
+app.include_router(templates.router, prefix=settings.admin_prefix)
+app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)
 # 节点侧：/api/v1/runtime/nodes/*（与 Agent 的 RUNTIME_CONTROL_URL 对齐）
 app.include_router(nodes.router, prefix=settings.api_prefix)
+# 业务平台开放 API（RS256 验签）
+app.include_router(openapi_platform.router, prefix=settings.api_prefix)
+
+
+@app.middleware("http")
+async def request_id_middleware(request, call_next):
+    """全链路 Request-Id：回传调用方传入值，缺省生成。"""
+    request_id = request.headers.get("X-Request-Id") or ("req_" + uuid.uuid4().hex[:16])
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = request_id
+    return response
 
 
 @app.get("/healthz")

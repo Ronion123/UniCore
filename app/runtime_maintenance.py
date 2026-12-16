@@ -25,6 +25,7 @@ from .runtime_agent_client import (
 from .runtime_events import record_event
 from .runtime_leader import LeaderLock
 from .runtime_nodes import release as release_node
+from .runtime_webhooks import enqueue_for_session
 
 logger = logging.getLogger("unicore.maintenance")
 
@@ -93,6 +94,13 @@ def _maybe_close_session(db, instance, status: str) -> None:
     session.status = status if status in ("expired", "failed") else session.status
     session.closed_at = now
     session.closed_reason = "ttl" if status == "expired" else "failed"
+    try:
+        if status == "expired":
+            enqueue_for_session(db, session, "session.expired", {"reason": "ttl"})
+        elif status == "failed":
+            enqueue_for_session(db, session, "session.failed", {"reason": "maintenance"})
+    except Exception:  # noqa: BLE001 - 回调入队失败不影响回收
+        pass
 
 
 def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
