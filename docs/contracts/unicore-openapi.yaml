@@ -1,0 +1,704 @@
+openapi: 3.1.0
+info:
+  title: UniCore · 业务平台开放 API
+  version: 1.0.0
+  description: |
+    业务平台（teachos / embodied-sim / adp / iap）调用 UniCore 的唯一入口。
+
+    ## 三条硬约束
+    1. **只持有 `session_no` 与 `template_id`**——响应中不出现 `container_id`、`vmid`、
+       `node_ip`、`vnc_port`、`image_digest`；这些是 UniCore 内部实现。
+    2. **认证用平台私钥签发的 RS256 JWT**，UniCore 用登记的公钥验签；
+       平台不能获得管理员权限。
+    3. **写操作必须带 `Idempotency-Key`**，24 小时内重放返回同一结果。
+
+    ## 与基线 §6.3 的差异
+    - 新增 `POST /sessions/{session_no}/reset`（重置为初始态；Workspace 数据保留，见基线 §3.4.1）；
+    - 新增 `POST /sessions/{session_no}/resume`（若未来运行时支持 PAUSE 能力）。
+servers:
+  - url: '{baseUrl}/api/v1'
+    description: 业务平台 API
+    variables:
+      baseUrl:
+        default: http://127.0.0.1:8000
+security:
+  - platformJwt: []
+tags:
+  - name: sessions
+    description: 会话生命周期（业务平台唯一持有的标识是 session_no）
+  - name: templates
+    description: 模板查询（release 级信息）
+  - name: tasks
+    description: 异步任务
+  - name: resources
+    description: 资源预检
+
+paths:
+  /sessions:
+    post:
+      tags: [sessions]
+      summary: 申请环境（异步）
+      description: |
+        创建会话并返回 `task_no`。真正创建实例由后台任务推进，
+        完成后通过回调 `session.ready` 通知，或轮询 `GET /sessions/{session_no}`。
+      operationId: createSession
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCreateRequest'
+            examples:
+              minimal:
+                summary: 最小请求
+                value:
+                  template_code: ros2-jazzy-basic
+                  external_user_id: student_001
+                  session_name: ROS2 机器人实训
+                  external_ref:
+                    course_id: c_001
+                    class_id: cl_001
+                    task_id: t_001
+              multi_instance:
+                summary: 一个会话两个实例
+                value:
+                  template_code: ros2-jazzy-basic
+                  external_user_id: student_001
+                  session_name: ROS2 机器人实训
+                  instances:
+                    - template_code: ros2-jazzy-basic
+                      resource_override:
+                        cpu_cores: 4
+                        memory_mb: 8192
+                    - template_code: ros2-viz
+                      resource_override:
+                        cpu_cores: 2
+                        memory_mb: 4096
+      responses:
+        '202':
+          description: 已受理
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /sessions/{session_no}:
+    get:
+      tags: [sessions]
+      summary: 查询会话与其实例状态
+      operationId: getSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [sessions]
+      summary: 释放会话
+      description: 释放会话下的实例；`retain_workspace=true` 时工作区按保留策略留存。
+      operationId: deleteSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - name: retain_workspace
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+
+  /sessions/{session_no}/start:
+    post:
+      tags: [sessions]
+      summary: 启动会话
+      operationId: startSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sessions/{session_no}/stop:
+    post:
+      tags: [sessions]
+      summary: 停止会话（数据保留）
+      operationId: stopSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sessions/{session_no}/restart:
+    post:
+      tags: [sessions]
+      summary: 重启会话
+      operationId: restartSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+
+  /sessions/{session_no}/reset:
+    post:
+      tags: [sessions]
+      summary: 重置实例为初始态
+      description: |
+        **语义：系统盘回到初始状态；Workspace 数据盘不动。**
+        模板必须声明 `allow_reset`。Docker 为"删除容器 + 同镜像重建 + 挂回同一 Workspace"。
+        见基线 §3.4.1。
+      operationId: resetSession
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                instance_no:
+                  type: string
+                  description: 指定只重置某个实例；省略则重置会话下全部实例
+                  example: uc-i-0431
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionAccepted'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /sessions/{session_no}/access:
+    get:
+      tags: [sessions]
+      summary: 获取访问入口与一次性凭证
+      description: |
+        返回浏览器可用的访问入口（终端 / 桌面）。凭证是短时票据，
+        平台不得缓存或长期持有。
+      operationId: getSessionAccess
+      parameters:
+        - $ref: '#/components/parameters/SessionNo'
+        - name: instance_no
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 访问信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessInfo'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /templates:
+    get:
+      tags: [templates]
+      summary: 查询本平台有权使用的模板
+      description: 只返回已发布 release 级信息；不含镜像 digest 等内部字段。
+      operationId: listTemplates
+      parameters:
+        - name: runtime_type
+          in: query
+          schema:
+            type: string
+            enum: [docker, proxmox]
+        - name: page
+          $ref: '#/components/parameters/Page'
+        - name: page_size
+          $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 模板列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateList'
+
+  /tasks/{task_no}:
+    get:
+      tags: [tasks]
+      summary: 查询异步任务
+      operationId: getTask
+      parameters:
+        - name: task_no
+          in: path
+          required: true
+          schema:
+            type: string
+          example: T20261216-0001
+      responses:
+        '200':
+          description: 任务状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /resources/availability:
+    get:
+      tags: [resources]
+      summary: 资源预检
+      description: 按 request/limit 双口径返回可用量；用于平台在发起前提示"能否开"。
+      operationId: getAvailability
+      parameters:
+        - name: template_code
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 可用资源
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Availability'
+
+components:
+  securitySchemes:
+    platformJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: RS256；平台私钥签发，UniCore 用登记公钥验签。iss = 平台 ID，sub = 外部用户 ID。
+
+  parameters:
+    SessionNo:
+      name: session_no
+      in: path
+      required: true
+      schema:
+        type: string
+      example: S20261216-0001
+      description: 业务平台唯一持有的会话标识
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+      description: 幂等键（24h 窗口）；建议所有写操作携带
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: 全链路追踪；缺省由 UniCore 生成并回传
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  headers:
+    RequestId:
+      schema:
+        type: string
+
+  responses:
+    Unauthorized:
+      description: 认证失败（UC-401x）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 授权失败（UC-403x）：模板未授权、平台被禁用
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 资源不存在（UC-404x）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: 冲突（UC-409x）：幂等键冲突、状态机不允许
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: 语义不可执行（UC-422x）：能力不支持 / 资源不足 / 策略拒绝
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: 限流 / 配额（UC-429x）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    SessionCreateRequest:
+      type: object
+      required: [template_code, external_user_id]
+      properties:
+        template_code:
+          type: string
+          description: 模板编码（已发布的 release）
+          example: ros2-jazzy-basic
+        external_user_id:
+          type: string
+          description: 业务平台内的用户标识（UniCore 不建账号）
+          example: student_001
+        session_name:
+          type: string
+          maxLength: 200
+          example: ROS2 机器人实训
+        external_ref:
+          type: object
+          description: 平台自定义关联字段，原样保存、原样回传；UniCore 不解析语义
+          additionalProperties:
+            type: string
+          example:
+            course_id: c_001
+            class_id: cl_001
+            task_id: t_001
+        ttl_minutes:
+          type: integer
+          minimum: 5
+          maximum: 480
+          default: 120
+        resource_override:
+          $ref: '#/components/schemas/ResourceOverride'
+        instances:
+          type: array
+          description: 可选；一个会话挂多个实例（缺省为一个，使用 template_code）
+          items:
+            type: object
+            required: [template_code]
+            properties:
+              template_code:
+                type: string
+              resource_override:
+                $ref: '#/components/schemas/ResourceOverride'
+
+    ResourceOverride:
+      type: object
+      description: 覆盖模板默认规格；受平台配额上限约束
+      properties:
+        cpu_cores:
+          type: number
+          minimum: 0.5
+          example: 4
+        memory_mb:
+          type: integer
+          minimum: 256
+          example: 8192
+
+    SessionAccepted:
+      type: object
+      required: [session_no, task_no, status]
+      properties:
+        session_no:
+          type: string
+          example: S20261216-0001
+        task_no:
+          type: string
+          example: T20261216-0001
+        status:
+          type: string
+          enum: [PENDING, PENDING_AND_QUEUED]
+          example: PENDING
+        message:
+          type: string
+          example: 实验环境正在创建
+
+    Session:
+      type: object
+      required: [session_no, status, instances]
+      properties:
+        session_no:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, ACTIVE, CLOSED, EXPIRED, FAILED]
+        session_name:
+          type: string
+        external_user_id:
+          type: string
+        external_ref:
+          type: object
+          additionalProperties:
+            type: string
+        template_code:
+          type: string
+        ttl_minutes:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        instances:
+          type: array
+          items:
+            $ref: '#/components/schemas/Instance'
+
+    Instance:
+      type: object
+      required: [instance_no, status]
+      properties:
+        instance_no:
+          type: string
+          example: uc-i-0431
+        status:
+          type: string
+          enum: [CREATING, RUNNING, STOPPED, PAUSED, RESETTING, FAILED, DELETED]
+        runtime_type:
+          type: string
+          enum: [docker, proxmox]
+        name:
+          type: string
+          example: ros2-lab-01
+        cpu_cores:
+          type: number
+        memory_mb:
+          type: integer
+        workspace_retained:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    AccessInfo:
+      type: object
+      required: [session_no, entries]
+      properties:
+        session_no:
+          type: string
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              instance_no:
+                type: string
+              kind:
+                type: string
+                enum: [terminal, desktop]
+              url:
+                type: string
+                description: 一次性票据入口；短时有效
+              ticket_expires_at:
+                type: string
+                format: date-time
+              readonly:
+                type: boolean
+
+    TemplateList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplateSummary'
+        total:
+          type: integer
+
+    TemplateSummary:
+      type: object
+      required: [template_code, name, runtime_type]
+      properties:
+        template_code:
+          type: string
+        template_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        runtime_type:
+          type: string
+          enum: [docker, proxmox]
+        version:
+          type: string
+          example: 1.4.0
+        default_resource:
+          $ref: '#/components/schemas/ResourceOverride'
+        allow_reset:
+          type: boolean
+        access_kinds:
+          type: array
+          items:
+            type: string
+            enum: [terminal, desktop]
+
+    Task:
+      type: object
+      required: [task_no, type, status]
+      properties:
+        task_no:
+          type: string
+        type:
+          type: string
+          enum: [session.create, session.reset, session.start, session.stop, session.delete]
+        status:
+          type: string
+          enum: [PENDING, RUNNING, SUCCEEDED, FAILED, TIMEOUT]
+        session_no:
+          type: string
+        error:
+          $ref: '#/components/schemas/Error'
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+
+    Availability:
+      type: object
+      properties:
+        templates:
+          type: array
+          items:
+            type: object
+            properties:
+              template_code:
+                type: string
+              can_create:
+                type: boolean
+              queues:
+                type: integer
+                description: 当前排队数
+              reason:
+                type: string
+        platform_quota:
+          type: object
+          properties:
+            cpu_cores:
+              type: number
+            memory_mb:
+              type: integer
+            max_concurrent_sessions:
+              type: integer
+            used_sessions:
+              type: integer
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: UC-4221
+        message:
+          type: string
+        request_id:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+
+    CallbackEvent:
+      type: object
+      description: |
+        UniCore → 业务平台（POST 到平台登记的 callback_url）。
+        请求头：`X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`
+        按 `event_id` 幂等；指数退避重试 6 次（10s/30s/2m/10m/30m/2h）。
+      required: [event_id, event, session_no, occurred_at]
+      properties:
+        event_id:
+          type: string
+        event:
+          type: string
+          enum:
+            - session.ready
+            - session.failed
+            - session.expired
+            - instance.status_changed
+        session_no:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+          example:
+            status: RUNNING
