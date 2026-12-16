@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     # ---- 运行时（搬自 embodied-sim-platform；只保留容器资源相关项）----
     runtime_enabled: bool = False
     runtime_agent_url: str = "http://127.0.0.1:8100"
+    # 同一 Docker 宿主跑多个 Agent 时用于隔离容器；独立主机留空
+    runtime_agent_id: str = ""
     runtime_agent_token: str = "dev-only-runtime-agent-token"
     runtime_access_secret: str = "dev-only-runtime-access-secret"
     runtime_access_ttl_seconds: int = 900
