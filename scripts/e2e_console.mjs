@@ -157,6 +157,18 @@ async function cleanupE2E() {
       await api(`/api/admin/v1/runtime/images/${img.id}`, { method: 'DELETE' });
     }
   } catch { /* best effort */ }
+  try {
+    const profs = (await api('/api/admin/v1/runtime/resource-profiles')).items || [];
+    for (const p of profs.filter((x) => (x.name || '').includes('控制台 E2E'))) {
+      await api(`/api/admin/v1/runtime/resource-profiles/${p.id}`, { method: 'DELETE' });
+    }
+    // E2E 期间可能把默认规格指向了测试规格；清理后恢复一个有默认
+    const rest = (await api('/api/admin/v1/runtime/resource-profiles')).items || [];
+    if (rest.length && !rest.some((x) => x.is_default)) {
+      const first = rest.find((x) => x.enabled) || rest[0];
+      await api(`/api/admin/v1/runtime/resource-profiles/${first.id}`, { method: 'PATCH', body: { is_default: true } });
+    }
+  } catch { /* best effort */ }
 }
 
 async function openPanelFor(text) {
@@ -598,7 +610,90 @@ try {
   const imgGone = await evalJs(`!document.getElementById('view').innerText.includes('控制台 E2E')`);
   check('镜像：列表刷新后行消失', imgGone, '');
 
-  // ---------- 8. 控制台报错 ----------
+  // ---------- 8. 资源规格表单 ----------
+  await evalJs(`document.querySelector('.uc-nav[data-go="profiles"]').click()`);
+  await waitFor(`document.querySelector('[data-act="new-profile"]')`, 10000, '资源规格页');
+  await evalJs(`document.querySelector('.uc-head__act [data-act="new-profile"]').click()`);
+  await waitFor(`!document.getElementById('prof-modal').hidden`, 5000, '新建规格弹窗');
+  await evalJs(`(() => {
+    document.getElementById('prof-name').value = '控制台 E2E 规格';
+    document.getElementById('prof-desc').value = '由 e2e_console.mjs 创建';
+    document.getElementById('prof-cpu').value = '2';
+    document.getElementById('prof-mem').value = '2048';
+    document.getElementById('prof-sort').value = '10';
+    document.getElementById('prof-enabled').checked = true;
+    document.getElementById('prof-default').checked = true;
+  })()`);
+  await evalJs(`document.querySelector('[data-act="prof-submit"]').click()`);
+  await waitFor(`document.getElementById('prof-modal').hidden`, 10000, '规格创建后关闭');
+  await waitFor(`document.getElementById('view').innerText.includes('控制台 E2E 规格')`, 10000, '规格行出现');
+  let profApi = (await api('/api/admin/v1/runtime/resource-profiles')).items.find((p) => p.name === '控制台 E2E 规格');
+  check('规格：新建资源规格（默认/启用）', !!profApi && profApi.cpu === 2 && profApi.memory_mb === 2048 && profApi.is_default === true && profApi.enabled === true, profApi ? profApi.id.slice(0, 8) : '');
+
+  // 编辑规格
+  await evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll('#view tr')).find((x) => x.textContent.includes('控制台 E2E 规格'));
+    tr.querySelector('[data-act="edit-profile"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('prof-modal').hidden`, 5000, '编辑规格弹窗');
+  const profPrefill = await evalJs(`document.getElementById('prof-name').value + '|' + document.getElementById('prof-cpu').value`);
+  check('规格：编辑弹窗回填', profPrefill === '控制台 E2E 规格|2', profPrefill);
+  await evalJs(`(() => {
+    document.getElementById('prof-name').value = '控制台 E2E 规格（改）';
+    document.getElementById('prof-cpu').value = '4';
+    document.getElementById('prof-mem').value = '4096';
+    document.getElementById('prof-default').checked = false;
+  })()`);
+  await evalJs(`document.querySelector('[data-act="prof-submit"]').click()`);
+  await waitUntil(async () => {
+    const profs = (await api('/api/admin/v1/runtime/resource-profiles')).items;
+    const p = profs.find((x) => x.name === '控制台 E2E 规格（改）');
+    return p && p.cpu === 4 && p.memory_mb === 4096 && p.is_default === false;
+  }, 10000, '规格编辑保存');
+  check('规格：编辑名称/CPU/内存/默认', true, '');
+
+  // 设为默认
+  await waitFor(`Array.from(document.querySelectorAll('#view tr')).some((x) => x.textContent.includes('控制台 E2E 规格（改）'))`, 10000, '规格行刷新');
+  await evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll('#view tr')).find((x) => x.textContent.includes('控制台 E2E 规格（改）'));
+    tr.querySelector('[data-act="profile-default"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '设为默认确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const p = (await api('/api/admin/v1/runtime/resource-profiles')).items.find((x) => x.name === '控制台 E2E 规格（改）');
+    return p?.is_default === true;
+  }, 10000, '设为默认');
+  check('规格：设为默认', true, '');
+
+  // 新建会话弹窗可选到该规格
+  await waitFor(`Array.from(document.querySelectorAll('#view tr')).some((x) => x.textContent.includes('控制台 E2E 规格（改）'))`, 10000, '规格行刷新（默认）');
+  await evalJs(`document.querySelector('.uc-bar [data-act="new-session"]').click()`);
+  await waitFor(`!document.getElementById('new-modal').hidden`, 5000, '新建会话弹窗（规格联动）');
+  const profOptions = await evalJs(`Array.from(document.querySelectorAll('#new-profile option')).map((o) => o.textContent)`);
+  check('规格：新建会话弹窗可选用（含该规格）', profOptions.some((t) => t.includes('控制台 E2E 规格（改）')), JSON.stringify(profOptions));
+  await evalJs(`document.querySelector('[data-act="new-cancel"]').click()`);
+  await waitFor(`document.getElementById('new-modal').hidden`, 5000, '关闭新建会话弹窗');
+
+  // 删除规格（回到规格页）
+  await evalJs(`document.querySelector('.uc-nav[data-go="profiles"]').click()`);
+  await waitFor(`document.getElementById('view').innerText.includes('控制台 E2E 规格（改）')`, 10000, '规格页刷新');
+  await evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll('#view tr')).find((x) => x.textContent.includes('控制台 E2E 规格（改）'));
+    tr.querySelector('[data-act="delete-profile"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('confirm-modal').hidden`, 5000, '删除规格确认');
+  await evalJs(`document.getElementById('confirm-ok').click()`);
+  await waitUntil(async () => {
+    const profs = (await api('/api/admin/v1/runtime/resource-profiles')).items;
+    return !profs.some((x) => (x.name || '').includes('控制台 E2E'));
+  }, 10000, '删除规格');
+  check('规格：删除资源规格', true, '');
+  await sleep(400);
+  const profGone = await evalJs(`!document.getElementById('view').innerText.includes('控制台 E2E')`);
+  check('规格：列表刷新后行消失', profGone, '');
+
+  // ---------- 9. 控制台报错 ----------
   check('浏览器无 JS 异常 / console error', errors.length === 0, errors.slice(0, 2).join(' | '));
 } catch (err) {
   fail++;

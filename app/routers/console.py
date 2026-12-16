@@ -23,6 +23,7 @@ from ..models import (
     Instance,
     InstanceEvent,
     Platform,
+    ResourceProfile,
     RuntimeNode,
     Session as SessionRow,
     Template,
@@ -64,6 +65,9 @@ def get_overview(db: Session = Depends(get_db)):
 
     templates_total = int(db.scalar(select(func.count()).select_from(Template).where(Template.deleted_at.is_(None))) or 0)
     images_total = int(db.scalar(select(func.count()).select_from(Image).where(Image.deleted_at.is_(None))) or 0)
+    profiles_total = int(
+        db.scalar(select(func.count()).select_from(ResourceProfile).where(ResourceProfile.deleted_at.is_(None))) or 0
+    )
     platform_rows = db.execute(select(Platform.status, func.count()).group_by(Platform.status)).all()
     platform_counts = {str(status): int(count) for status, count in platform_rows}
 
@@ -128,6 +132,7 @@ def get_overview(db: Session = Depends(get_db)):
         },
         "templates": {"total": templates_total},
         "images": {"total": images_total},
+        "profiles": {"total": profiles_total},
         "platforms": {"total": sum(platform_counts.values()), "active": platform_counts.get("active", 0)},
         "queue": queue,
         "events": events,

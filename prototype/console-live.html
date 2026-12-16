@@ -116,6 +116,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     <p class="uc-rail__group">环境</p>
     <button class="uc-nav" data-go="templates" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/><path d="M2.7 5 8 7.8 13.3 5M8 7.8v6"/></svg><span>模板</span><em id="navTemplates"></em></button>
     <button class="uc-nav" data-go="images" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 10.5 6 7l3.2 3.2"/></svg><span>镜像</span><em id="navImages"></em></button>
+    <button class="uc-nav" data-go="profiles" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="10" cy="11" r="1.6" fill="currentColor" stroke="none"/></svg><span>资源规格</span><em id="navProfiles"></em></button>
     <p class="uc-rail__group">平台</p>
     <button class="uc-nav" data-go="platforms" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/><path d="M5 5h.01M5 11h.01"/></svg><span>平台接入</span><em id="navPlatforms"></em></button>
     <button class="uc-nav" data-go="nodes" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="4" rx="1"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/></svg><span>节点</span><em id="navNodes"></em></button>
@@ -139,6 +140,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     <h3 id="new-h">新建会话</h3>
     <p>按已发布模板创建；实例进入队列后由调度器派发，通常数秒内就绪。</p>
     <div class="uc-field"><label for="new-template">模板</label><select id="new-template"></select></div>
+    <div class="uc-field"><label for="new-profile">资源规格（可选，覆盖模板默认 CPU/内存）</label><select id="new-profile"></select></div>
     <div class="uc-field uc-field--row">
       <div><label for="new-user">外部用户 ID</label><input id="new-user" type="text" value="student_001" spellcheck="false" style="width:100%;height:32px;padding:0 9px;border:1px solid var(--uc-line);border-radius:7px;font:inherit;font-size:12.5px;margin-top:5px;display:block"></div>
       <div><label for="new-ttl">TTL（分钟）</label><input id="new-ttl" type="number" min="5" max="480" value="30" style="width:100%;height:32px;padding:0 9px;border:1px solid var(--uc-line);border-radius:7px;font:inherit;font-size:12.5px;margin-top:5px;display:block"></div>
@@ -295,6 +297,28 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   </div>
 </div>
 
+<!-- 新建 / 编辑资源规格 -->
+<div class="live-modal" id="prof-modal" hidden>
+  <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="prof-h">
+    <h3 id="prof-h">新建资源规格</h3>
+    <p id="prof-sub">资源规格是建会话时的一档 CPU / 内存预设；选中后覆盖模板默认规格，并受单实例上限与配额约束。</p>
+    <div class="uc-field"><label for="prof-name">名称</label><input id="prof-name" placeholder="标准 4C / 8G" maxlength="120"></div>
+    <div class="uc-field"><label for="prof-desc">描述（可选）</label><input id="prof-desc" placeholder="例如：桌面实训默认档" maxlength="300"></div>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="prof-cpu">CPU 核（1~16）</label><input id="prof-cpu" type="number" min="1" max="16" value="4"></div>
+      <div class="uc-field"><label for="prof-mem">内存 MB（1024~32768）</label><input id="prof-mem" type="number" min="1024" max="32768" step="1024" value="8192"></div>
+      <div class="uc-field"><label for="prof-sort">排序（越小越前）</label><input id="prof-sort" type="number" min="0" max="10000" value="0"></div>
+      <div class="uc-field"><label>启用</label><label class="live-check"><input id="prof-enabled" type="checkbox" checked> 启用（建会话时可选）</label></div>
+    </div>
+    <div class="uc-field"><label>默认规格</label><label class="live-check"><input id="prof-default" type="checkbox"> 设为默认（全局唯一，会自动取消其他默认）</label></div>
+    <div class="live-err" id="prof-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn" data-act="prof-cancel" type="button">取消</button>
+      <button class="uc-btn uc-btn--pri" data-act="prof-submit" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- 通用确认 -->
 <div class="live-modal" id="confirm-modal" hidden>
   <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-h">
@@ -337,6 +361,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     instances: [],
     templates: [],
     images: [],
+    profiles: [],
     platforms: [],
     platformList: [],
     nodes: [],
@@ -352,7 +377,8 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     _authTpl: null,
     _platId: null,
     _imgEdit: null,
-    _imgVer: null
+    _imgVer: null,
+    _profEdit: null
   };
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
@@ -422,7 +448,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     state.view = view;
     if (view !== 'detail') state.detail = null;
     $$('.uc-nav').forEach(function (b) { b.classList.toggle('is-on', b.dataset.go === view || (view === 'detail' && b.dataset.go === 'instances')); });
-    var names = { overview: '总览', instances: '实例', detail: '实例详情', templates: '模板', images: '镜像', platforms: '平台接入', nodes: '节点', events: '审计' };
+    var names = { overview: '总览', instances: '实例', detail: '实例详情', templates: '模板', images: '镜像', profiles: '资源规格', platforms: '平台接入', nodes: '节点', events: '审计' };
     $('#crumb').textContent = names[view] || view;
     load();
   }
@@ -448,6 +474,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     else if (state.view === 'detail') p = loadDetail();
     else if (state.view === 'templates') p = loadTemplates();
     else if (state.view === 'images') p = loadImages();
+    else if (state.view === 'profiles') p = loadProfiles();
     else if (state.view === 'platforms') p = loadPlatforms();
     else if (state.view === 'nodes') p = loadNodes();
     else if (state.view === 'events') p = loadEvents();
@@ -468,6 +495,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       state.overview = d; state.agentBase = d.agent_base || '';
       $('#navInstances').textContent = d.instances.total || ''; $('#navTemplates').textContent = d.templates.total || '';
       $('#navImages').textContent = d.images.total || ''; $('#navPlatforms').textContent = d.platforms.total || '';
+      $('#navProfiles').textContent = (d.profiles && d.profiles.total) || '';
       $('#navNodes').textContent = d.nodes.total || '';
     });
   }
@@ -501,6 +529,9 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   function loadImages() {
     return api('/api/admin/v1/runtime/images').then(function (d) { state.images = d.items || []; });
   }
+  function loadProfiles() {
+    return api('/api/admin/v1/runtime/resource-profiles').then(function (d) { state.profiles = d.items || []; });
+  }
   function loadPlatforms() {
     return api('/api/admin/v1/runtime/platforms').then(function (d) {
       state.platformList = d.items || [];
@@ -526,6 +557,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     else if (state.view === 'detail') root.innerHTML = viewDetail();
     else if (state.view === 'templates') root.innerHTML = viewTemplates();
     else if (state.view === 'images') root.innerHTML = viewImages();
+    else if (state.view === 'profiles') root.innerHTML = viewProfiles();
     else if (state.view === 'platforms') root.innerHTML = viewPlatforms();
     else if (state.view === 'nodes') root.innerHTML = viewNodes();
     else if (state.view === 'events') root.innerHTML = viewEvents();
@@ -539,7 +571,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       card('节点', o.multi_node ? (o.nodes.online + ' / ' + o.nodes.total) : '单机', o.multi_node ? '在线 / 总数' : '直连 Agent · 无注册节点') +
       card('实例', o.instances.total, '运行 ' + o.instances.running + ' · 创建中 ' + o.instances.creating + ' · 异常 ' + o.instances.failed) +
       card('会话', o.sessions.total, '活跃 ' + o.sessions.active) +
-      card('模板', o.templates.total, '镜像 ' + o.images.total + ' · 平台 ' + o.platforms.total) +
+      card('模板', o.templates.total, '镜像 ' + o.images.total + ' · 平台 ' + o.platforms.total + ' · 规格 ' + ((o.profiles && o.profiles.total) || 0)) +
       '</div>';
     var queue = o.queue.length ? o.queue.map(function (q) {
       return '<div class="uc-task"><b>' + esc(q.session_no) + ' · ' + esc(q.name) + '</b><em>' + esc((INST_ST[q.status] || [q.status])[0]) + '</em>' +
@@ -704,6 +736,26 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       (rows || '<div class="uc-panel"><div class="uc-empty"><b>还没有镜像</b><p>先登记镜像，再新增并发布版本，模板版本就能选用了。</p><button class="uc-btn uc-btn--pri" data-act="new-image" type="button" style="margin-top:4px">登记镜像</button></div></div>') + '</div>';
   }
 
+  function viewProfiles() {
+    var rows = state.profiles.map(function (p) {
+      return '<tr class="is-static"><td><span class="uc-name"><b>' + esc(p.name) + '</b>' + (p.description ? '<small>' + esc(p.description) + '</small>' : '') + '</span></td>' +
+        '<td><span class="uc-mono">' + esc(p.cpu) + ' 核</span></td>' +
+        '<td><span class="uc-mono">' + esc(p.memory_mb) + ' MB' + (p.memory_mb >= 1024 ? '（' + esc(Math.round(p.memory_mb / 1024 * 10) / 10) + ' GB）' : '') + '</span></td>' +
+        '<td>' + (p.is_default ? chip('默认', 'ok') : '—') + '</td>' +
+        '<td>' + chip(p.enabled ? '启用' : '停用', p.enabled ? 'ok' : '') + '</td>' +
+        '<td><span class="uc-mono">' + esc(p.sort_order) + '</span></td>' +
+        '<td class="act">' +
+          (!p.is_default && p.enabled ? '<button class="uc-btn uc-btn--sm" data-act="profile-default" data-id="' + esc(p.id) + '" data-name="' + esc(p.name) + '" type="button">设为默认</button>' : '') +
+          '<button class="uc-btn uc-btn--sm" data-act="edit-profile" data-id="' + esc(p.id) + '" type="button">编辑</button>' +
+          '<button class="uc-btn uc-btn--sm uc-btn--danger" data-act="delete-profile" data-id="' + esc(p.id) + '" data-name="' + esc(p.name) + '" type="button">删除</button>' +
+        '</td></tr>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>资源规格</h1><p>建会话时可选的一档 CPU / 内存预设：选中后覆盖模板默认规格，仍受单实例上限与配额约束；默认规格全局唯一。</p></div>' +
+      '<div class="uc-head__act"><button class="uc-btn uc-btn--pri" data-act="new-profile" type="button">新建规格</button></div></div>' +
+      (state.profiles.length ? '<div class="uc-panel"><table class="uc-table"><thead><tr><th>名称</th><th>CPU</th><th>内存</th><th>默认</th><th>状态</th><th>排序</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="uc-panel"><div class="uc-empty"><b>还没有资源规格</b><p>新建规格后可在「新建会话」里选用；不选则按模板默认规格。</p><button class="uc-btn uc-btn--pri" data-act="new-profile" type="button" style="margin-top:4px">新建规格</button></div></div>') + '</div>';
+  }
+
   function viewPlatforms() {
     var rows = state.platforms.map(function (row) {
       var p = row.platform, d = row.detail;
@@ -777,8 +829,8 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
 
   // ---------- 会话 ----------
   function openNew(force) {
-    if (!state.templates.length && !force) {
-      loadTemplates().then(function () { openNew(true); }).catch(function (e) { toast(e.message || '读取模板失败', true); });
+    if ((!state.templates.length || !state.profiles.length) && !force) {
+      Promise.all([loadTemplates(), loadProfiles()]).then(function () { openNew(true); }).catch(function (e) { toast(e.message || '读取模板/规格失败', true); });
       return;
     }
     var published = state.templates.filter(function (t) { return t.status === 'published' && t.latest_release; });
@@ -789,6 +841,11 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     }
     sel.innerHTML = published.map(function (t) {
       return '<option value="' + esc(t.code) + '">' + esc(t.code) + ' · ' + esc(t.name) + '（v' + esc(t.latest_release.version) + '）</option>';
+    }).join('');
+    var profSel = $('#new-profile');
+    var enabledProfiles = state.profiles.filter(function (p) { return p.enabled; });
+    profSel.innerHTML = '<option value="">按模板默认</option>' + enabledProfiles.map(function (p) {
+      return '<option value="' + esc(p.id) + '">' + esc(p.name) + '（' + esc(p.cpu) + 'C / ' + esc(Math.round(p.memory_mb / 1024)) + 'G' + (p.is_default ? ' · 默认' : '') + '）</option>';
     }).join('');
     var u = $('#new-user');
     if (!u.value || /^student_\d{3}$/.test(u.value)) u.value = 'student_' + String(Math.floor(100 + Math.random() * 900));
@@ -804,6 +861,8 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       external_user_id: $('#new-user').value.trim(),
       ttl_minutes: parseInt($('#new-ttl').value, 10) || 30
     };
+    var profId = $('#new-profile').value;
+    if (profId) body.resource_profile_id = profId;
     if (!body.external_user_id) { showErr('#new-err', '请填写外部用户 ID'); return; }
     api('/api/admin/v1/runtime/sessions', { method: 'POST', body: body }).then(function (s) {
       $('#new-modal').hidden = true;
@@ -1031,6 +1090,67 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     }, '删除镜像');
   }
 
+  // ---------- 资源规格表单 ----------
+  function openProfModal(profile) {
+    state._profEdit = profile ? profile.id : null;
+    $('#prof-h').textContent = profile ? '编辑资源规格' : '新建资源规格';
+    $('#prof-sub').textContent = profile
+      ? ('规格 ' + profile.name + '：修改后只影响之后创建的会话；已运行实例仍按创建时的规格。')
+      : '资源规格是建会话时的一档 CPU / 内存预设；选中后覆盖模板默认规格，并受单实例上限与配额约束。';
+    $('#prof-name').value = profile ? profile.name : '';
+    $('#prof-desc').value = profile && profile.description ? profile.description : '';
+    $('#prof-cpu').value = profile ? profile.cpu : 4;
+    $('#prof-mem').value = profile ? profile.memory_mb : 8192;
+    $('#prof-sort').value = profile ? profile.sort_order : 0;
+    $('#prof-enabled').checked = profile ? !!profile.enabled : true;
+    $('#prof-default').checked = profile ? !!profile.is_default : false;
+    showErr('#prof-err', '');
+    $('#prof-modal').hidden = false;
+    $('#prof-name').focus();
+  }
+  function submitProf() {
+    var name = $('#prof-name').value.trim();
+    if (!name) { showErr('#prof-err', '请填写规格名称'); return; }
+    var cpu = parseInt($('#prof-cpu').value, 10);
+    var mem = parseInt($('#prof-mem').value, 10);
+    var sort = parseInt($('#prof-sort').value, 10);
+    if (isNaN(cpu) || cpu < 1 || cpu > 16) { showErr('#prof-err', 'CPU 需在 1~16 之间'); return; }
+    if (isNaN(mem) || mem < 1024 || mem > 32768) { showErr('#prof-err', '内存需在 1024~32768 MB 之间'); return; }
+    if (isNaN(sort) || sort < 0 || sort > 10000) { showErr('#prof-err', '排序需在 0~10000 之间'); return; }
+    var body = {
+      name: name,
+      description: $('#prof-desc').value.trim() || null,
+      cpu: cpu,
+      memory_mb: mem,
+      sort_order: sort,
+      enabled: $('#prof-enabled').checked,
+      is_default: $('#prof-default').checked
+    };
+    var editId = state._profEdit;
+    var req = editId
+      ? api('/api/admin/v1/runtime/resource-profiles/' + encodeURIComponent(editId), { method: 'PATCH', body: body })
+      : api('/api/admin/v1/runtime/resource-profiles', { method: 'POST', body: body });
+    req.then(function () {
+      $('#prof-modal').hidden = true;
+      toast(editId ? '已保存资源规格' : '已创建资源规格 ' + name);
+      load();
+    }).catch(function (e) { showErr('#prof-err', e.message || '保存失败'); });
+  }
+  function deleteProfile(id, name) {
+    openConfirm('删除资源规格', '删除规格 ' + name + ' 后，新建会话将不能再选它；已创建的会话不受影响。', function () {
+      api('/api/admin/v1/runtime/resource-profiles/' + encodeURIComponent(id), { method: 'DELETE' })
+        .then(function () { toast('已删除资源规格 ' + name); load(); })
+        .catch(function (e) { toast(e.message || '删除失败', true); });
+    }, '删除规格');
+  }
+  function setDefaultProfile(id, name) {
+    openConfirm('设为默认规格', '将 ' + name + ' 设为默认规格（会自动取消其他默认）。', function () {
+      api('/api/admin/v1/runtime/resource-profiles/' + encodeURIComponent(id), { method: 'PATCH', body: { is_default: true } })
+        .then(function () { toast('已设为默认规格'); load(); })
+        .catch(function (e) { toast(e.message || '设置失败', true); });
+    }, '设为默认');
+  }
+
   // ---------- 平台表单 ----------
   function openPlatModal() {
     $('#pnew-code').value = ''; $('#pnew-name').value = ''; $('#pnew-callback').value = '';
@@ -1255,6 +1375,14 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       case 'imgver-cancel': $('#imgver-modal').hidden = true; return;
       case 'imgver-submit': submitImgVer(); return;
       case 'delete-image': deleteImage(id, el.dataset.name); return;
+      case 'new-profile': openProfModal(null); return;
+      case 'edit-profile':
+        openProfModal(state.profiles.filter(function (x) { return x.id === id; })[0] || null);
+        return;
+      case 'prof-cancel': $('#prof-modal').hidden = true; return;
+      case 'prof-submit': submitProf(); return;
+      case 'delete-profile': deleteProfile(id, el.dataset.name); return;
+      case 'profile-default': setDefaultProfile(id, el.dataset.name); return;
       case 'publish-version':
         api('/api/admin/v1/runtime/versions/' + encodeURIComponent(id) + '/publish', { method: 'POST' })
           .then(function () { toast('已发布镜像版本'); load(); }).catch(function (e) { toast(e.message || '发布失败', true); });
@@ -1332,7 +1460,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   var initialInstance = qs.get('instance');
   var initialTab = qs.get('tab');
   var initialModal = qs.get('modal');
-  var VIEWS = ['overview', 'instances', 'detail', 'templates', 'images', 'platforms', 'nodes', 'events'];
+  var VIEWS = ['overview', 'instances', 'detail', 'templates', 'images', 'profiles', 'platforms', 'nodes', 'events'];
   if (initialTab && ['info', 'desktop', 'logs'].indexOf(initialTab) >= 0) state.detailTab = initialTab;
   api('/api/admin/v1/runtime/overview').then(function (o) {
     // 先记下 agent 基址：深链直达详情时也需要它来拼绝对桌面入口
@@ -1360,6 +1488,15 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     if (kind === 'tpl') { openTplModal(); return; }
     if (kind === 'plat') { openPlatModal(); return; }
     if (kind === 'image') { openImgModal(null); return; }
+    if (kind === 'profile') { openProfModal(null); return; }
+    if (kind === 'edit-profile') {
+      loadProfiles().then(function () {
+        var prof = platParam ? state.profiles.filter(function (x) { return x.id === platParam || x.name === platParam; })[0] : state.profiles[0];
+        if (!prof) { toast('没有可用资源规格', true); return; }
+        openProfModal(prof);
+      }).catch(function () {});
+      return;
+    }
     if (kind === 'imgver' || kind === 'edit-image') {
       loadImages().then(function () {
         var img = platParam ? state.images.filter(function (x) { return x.id === platParam || x.name === platParam; })[0] : state.images[0];
