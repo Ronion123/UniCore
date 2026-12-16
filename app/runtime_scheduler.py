@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import SessionLocal
 from .models import Instance, RuntimeNode, Session as SessionRow, Workspace
-from .runtime_agent_client import upsert_session as agent_upsert_session
+from .runtime_agent_client import upsert_instance as agent_upsert_instance
 from .runtime_events import record_event
 from .runtime_nodes import allocate, release
 from .runtime_quota import ACTIVE_STATUSES
@@ -264,12 +264,12 @@ def _workspace_subdir(db: Session, instance: Instance) -> str:
 
 
 def _metadata(instance: Instance, workspace_subdir: str) -> dict:
-    """传给 Agent 的会话元数据。
+    """传给 Agent 的实例创建参数。
 
-    ``session_id`` 是 Agent 侧的容器标识，这里取 ``instance.id``（一个实例 = 一个容器）。
+    ``instance_id`` 是 Agent 侧的容器标识（一个实例 = 一个容器）。
     """
     return {
-        "session_id": str(instance.id),
+        "instance_id": str(instance.id),
         "image": instance.image_ref,
         "workspace_subdir": workspace_subdir,
         "cpu": instance.cpu,
@@ -280,6 +280,16 @@ def _metadata(instance: Instance, workspace_subdir: str) -> dict:
     }
 
 
+def _mark_session_active(db: Session, instance: Instance, now: datetime) -> None:
+    """实例分发成功后，把会话置为 active 并同步过期时间。"""
+    session = db.get(SessionRow, instance.session_id)
+    if session is None:
+        return
+    if session.status in ("pending", "active"):
+        session.status = "active"
+    session.expires_at = now + timedelta(seconds=session.ttl_seconds)
+
+
 def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
     db = SessionLocal()
     try:
@@ -287,13 +297,14 @@ def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
         if instance is None or instance.status != CREATING:
             return "skipped"
         metadata = _metadata(instance, _workspace_subdir(db, instance))
-        result = agent_upsert_session(metadata, endpoint=candidate.endpoint)
+        result = agent_upsert_instance(metadata, endpoint=candidate.endpoint)
         now = _now()
         instance.status = str(result.get("status") or "starting")
         instance.started_at = now
         instance.expires_at = now + timedelta(seconds=instance.ttl_seconds)
         instance.runtime_ref = str(result.get("container_name") or "")[:200] or instance.runtime_ref
         instance.last_error = None
+        _mark_session_active(db, instance, now)
         record_event(
             db,
             instance.id,

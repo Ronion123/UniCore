@@ -16,11 +16,11 @@ from sqlalchemy import func, or_, select
 
 from .config import settings
 from .db import SessionLocal
-from .models import Instance, RuntimeNode
+from .models import Instance, RuntimeNode, Session as SessionRow
 from .runtime_agent_client import (
     RuntimeAgentError,
-    delete_session as agent_delete_session,
-    list_sessions as agent_list_sessions,
+    delete_instance as agent_delete_instance,
+    list_instances as agent_list_instances,
 )
 from .runtime_events import record_event
 from .runtime_leader import LeaderLock
@@ -57,6 +57,44 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _maybe_close_session(db, instance, status: str) -> None:
+    """实例进入终态后，若会话下已无活跃实例，则同步会话状态。
+
+    对测试用的 fake db（无 ``get``）保持无操作。
+    """
+    getter = getattr(db, "get", None)
+    if getter is None:
+        return
+    try:
+        session = getter(SessionRow, getattr(instance, "session_id", None))
+    except Exception:  # noqa: BLE001
+        return
+    if session is None or getattr(session, "status", None) in ("closed", "expired", "failed"):
+        return
+    try:
+        remaining = int(
+            db.scalar(
+                select(func.count())
+                .select_from(Instance)
+                .where(
+                    Instance.session_id == session.id,
+                    Instance.id != instance.id,
+                    Instance.deleted_at.is_(None),
+                    Instance.status.in_(ACTIVE_STATUSES),
+                )
+            )
+            or 0
+        )
+    except Exception:  # noqa: BLE001
+        return
+    if remaining:
+        return
+    now = _now()
+    session.status = status if status in ("expired", "failed") else session.status
+    session.closed_at = now
+    session.closed_reason = "ttl" if status == "expired" else "failed"
+
+
 def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
     """Stop/remove containers whose TTL elapsed; keep workspace for logs."""
     now = _now()
@@ -77,7 +115,7 @@ def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
     errors: list[str] = []
     for instance in instances:
         try:
-            agent_delete_session(str(instance.id), endpoint=_instance_endpoint(db, instance))
+            agent_delete_instance(str(instance.id), endpoint=_instance_endpoint(db, instance))
         except RuntimeAgentError as exc:
             errors.append(f"{instance.id}: {exc}"[:500])
             logger.warning("TTL cleanup failed instance=%s: %s", instance.id, exc)
@@ -87,6 +125,7 @@ def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
         instance.status = "expired"
         instance.stopped_at = now
         record_event(db, instance.id, "expire", {"reason": "ttl"})
+        _maybe_close_session(db, instance, "expired")
         if errors and errors[-1].startswith(str(instance.id)):
             instance.last_error = f"TTL 回收失败：{errors[-1][:1500]}"
         expired += 1
@@ -138,7 +177,7 @@ def reconcile(db) -> dict[str, Any]:
 
 def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dict[str, Any]:
     try:
-        agent_items = agent_list_sessions(endpoint=endpoint)
+        agent_items = agent_list_instances(endpoint=endpoint)
     except RuntimeAgentError as exc:
         return {
             "checked": 0,
@@ -149,9 +188,9 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
         }
 
     agent_by_id = {
-        str(item.get("session_id")): item
+        str(item.get("instance_id")): item
         for item in agent_items
-        if isinstance(item, dict) and item.get("session_id")
+        if isinstance(item, dict) and item.get("instance_id")
     }
     now = _now()
     grace = timedelta(seconds=settings.runtime_reconcile_grace_seconds)
@@ -178,6 +217,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
             instance.stopped_at = now
             instance.last_error = f"Agent 对账（{label}）：容器不存在（可能被外部删除或 Agent 重启时丢失）"
             record_event(db, instance.id, "reconcile", {"status": "failed", "reason": "container_missing", "node": label})
+            _maybe_close_session(db, instance, "failed")
             stopped += 1
             continue
         next_status = str(agent_state.get("status") or "")
@@ -214,7 +254,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
             if other.status in ACTIVE_STATUSES:
                 continue
         try:
-            agent_delete_session(instance_id, endpoint=endpoint)
+            agent_delete_instance(instance_id, endpoint=endpoint)
             removed += 1
         except RuntimeAgentError as exc:
             errors.append(f"{label}/{instance_id}: {exc}"[:500])
@@ -260,6 +300,7 @@ def node_watchdog(db) -> dict[str, int]:
             instance.stopped_at = now
             instance.last_error = f"节点 {node.name} 失联"
             record_event(db, instance.id, "node_lost", {"node": node.name})
+            _maybe_close_session(db, instance, "failed")
             failed += 1
     if nodes or failed:
         db.commit()

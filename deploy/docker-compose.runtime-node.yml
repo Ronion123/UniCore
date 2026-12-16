@@ -1,0 +1,57 @@
+name: unicore-runtime-node
+
+# 节点 Agent（批 2）：每台 Ubuntu 24.04 容器机跑一份。
+# 前置：
+#   1. 已安装 Docker Engine（cgroup v2），镜像已 load 到本机
+#   2. 数据盘目录存在（如 /opt/unicore/runtime-data）
+#   3. 能访问控制面 API；控制面网关能访问本机 8100
+#
+# 环境变量（建议同目录 .env）：
+#   RUNTIME_AGENT_TOKEN=<与控制面一致的 agent token>
+#   RUNTIME_JOIN_TOKEN=<控制面签发的一次性注册令牌>
+#   RUNTIME_CONTROL_URL=http://<控制面>:8000/api/v1
+#   RUNTIME_NODE_NAME=uc-worker-01
+#   RUNTIME_NODE_ENDPOINT=http://<本机IP>:8100
+#   RUNTIME_NODE_LABELS={"class":"interactive"}
+#   RUNTIME_HOST_DATA_DIR=/opt/unicore/runtime-data
+#   RUNTIME_ACCESS_SECRET=<与控制面一致的访问票据密钥>
+#
+# 启动：docker compose -f deploy/docker-compose.runtime-node.yml up -d
+
+services:
+  runtime-agent:
+    image: "${RUNTIME_AGENT_IMAGE:-unicore/api:local}"
+    container_name: uc-runtime-agent
+    restart: unless-stopped
+    user: "0:0"
+    command:
+      - uvicorn
+      - app.runtime_agent.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8100"
+    environment:
+      RUNTIME_DATA_DIR: /runtime-data
+      RUNTIME_HOST_DATA_DIR: "${RUNTIME_HOST_DATA_DIR:?set RUNTIME_HOST_DATA_DIR}"
+      RUNTIME_AGENT_TOKEN: "${RUNTIME_AGENT_TOKEN:?set RUNTIME_AGENT_TOKEN}"
+      RUNTIME_ACCESS_SECRET: "${RUNTIME_ACCESS_SECRET:?set RUNTIME_ACCESS_SECRET}"
+      RUNTIME_AGENT_ID: "${RUNTIME_AGENT_ID:-}"
+      RUNTIME_NETWORK: "${RUNTIME_NETWORK:-unicore-runtime}"
+      RUNTIME_NETWORK_INTERNAL: "${RUNTIME_NETWORK_INTERNAL:-false}"
+      RUNTIME_VNC_RESOLUTION: "${RUNTIME_VNC_RESOLUTION:-2560x1440}"
+      RUNTIME_ALLOWED_IMAGES: "${RUNTIME_ALLOWED_IMAGES:-}"
+      RUNTIME_DEFAULT_IMAGE: "${RUNTIME_DEFAULT_IMAGE:-}"
+      # 节点自注册与心跳
+      RUNTIME_CONTROL_URL: "${RUNTIME_CONTROL_URL:?set RUNTIME_CONTROL_URL}"
+      RUNTIME_JOIN_TOKEN: "${RUNTIME_JOIN_TOKEN:?set RUNTIME_JOIN_TOKEN}"
+      RUNTIME_NODE_NAME: "${RUNTIME_NODE_NAME:?set RUNTIME_NODE_NAME}"
+      RUNTIME_NODE_ENDPOINT: "${RUNTIME_NODE_ENDPOINT:?set RUNTIME_NODE_ENDPOINT}"
+      RUNTIME_NODE_LABELS: "${RUNTIME_NODE_LABELS:-}"
+      RUNTIME_NODE_HEARTBEAT_SECONDS: "${RUNTIME_NODE_HEARTBEAT_SECONDS:-5}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    ports:
+      - "8100:8100"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${RUNTIME_HOST_DATA_DIR}:/runtime-data"

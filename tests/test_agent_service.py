@@ -1,0 +1,339 @@
+"""Node Agent 纯单元测试（不依赖 Docker 守护进程）。
+
+用 fake Docker client 验证：工作区文件操作、路径越界、容器幂等创建/复用/删除、日志读取。
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from docker.errors import NotFound
+
+from app.runtime_agent.service import (
+    MANAGED_LABEL,
+    INSTANCE_LABEL,
+    RUNTIME_CLASS_LABEL,
+    AgentInstanceMeta,
+    RuntimeAgentService,
+    RuntimeAgentServiceError,
+)
+
+INSTANCE_ID = "33333333-3333-4333-8333-333333333333"
+WORKSPACE_SUBDIR = f"workspaces/ws_test/{INSTANCE_ID}"
+
+# ---------------------------------------------------------------------------
+# fake docker
+# ---------------------------------------------------------------------------
+
+
+class _FakeContainer:
+    def __init__(self, name: str, *, status: str = "running", labels: dict | None = None):
+        self.name = name
+        self.status = status
+        self.labels = labels or {}
+        self.id = "cid-" + name
+        self.removed = False
+        self.stopped = False
+        self.started = False
+        self.restarted = False
+        self.attrs = {"State": {"StartedAt": "2026-01-01T00:00:00Z"}, "NetworkSettings": {"Networks": {}}}
+
+    def reload(self) -> None:
+        pass
+
+    def remove(self, force: bool = False) -> None:
+        self.removed = True
+
+    def stop(self, timeout: int = 12) -> None:
+        self.stopped = True
+        self.status = "exited"
+
+    def start(self) -> None:
+        self.started = True
+        self.status = "running"
+
+    def restart(self, timeout: int = 12) -> None:
+        self.restarted = True
+        self.status = "running"
+
+    def logs(self, tail: int = 200, stdout: bool = True, stderr: bool = True) -> bytes:
+        assert tail == 50
+        return b"line-1\nline-2\n"
+
+    def stats(self, stream: bool = False) -> dict:
+        assert stream is False
+        return {
+            "cpu_stats": {
+                "cpu_usage": {"total_usage": 200},
+                "system_cpu_usage": 2000,
+                "online_cpus": 4,
+            },
+            "precpu_stats": {"cpu_usage": {"total_usage": 100}, "system_cpu_usage": 1000},
+            "memory_stats": {"usage": 1000, "limit": 5000, "stats": {"cache": 100}},
+            "pids_stats": {"current": 12},
+        }
+
+
+class _FakeContainers:
+    def __init__(self, existing: dict[str, _FakeContainer] | None = None):
+        self.by_name: dict[str, _FakeContainer] = dict(existing or {})
+        self.created: list[dict] = []
+
+    def get(self, name: str):
+        if name in self.by_name:
+            return self.by_name[name]
+        raise NotFound(f"No such container: {name}")
+
+    def run(self, image: str, **kwargs):
+        name = kwargs["name"]
+        if name in self.by_name:
+            from docker.errors import APIError
+
+            exc = APIError(f"Conflict. The container name {name} is already in use", response=None)
+            exc.status_code = 409
+            raise exc
+        container = _FakeContainer(name, status="running", labels=kwargs.get("labels") or {})
+        self.by_name[name] = container
+        self.created.append({"image": image, **kwargs})
+        return container
+
+    def list(self, filters=None, all: bool = False):
+        return list(self.by_name.values())
+
+
+class _FakeImage:
+    attrs = {"Size": 123456789}
+    id = "sha256:abc"
+
+
+class _FakeImages:
+    def __init__(self, exists: bool = True):
+        self.exists = exists
+
+    def get(self, _ref: str):
+        if not self.exists:
+            raise NotFound("no such image")
+        return _FakeImage()
+
+
+class _FakeDocker:
+    def __init__(self, existing: dict[str, _FakeContainer] | None = None, images_exist: bool = True):
+        self.containers = _FakeContainers(existing)
+        self.images = _FakeImages(images_exist)
+
+    def info(self) -> dict:
+        return {"NCPU": 8, "MemTotal": 16 * 1024 * 1024 * 1024}
+
+
+def _service(tmp_path, fake: _FakeDocker) -> RuntimeAgentService:
+    service = RuntimeAgentService.__new__(RuntimeAgentService)
+    service.root = tmp_path.resolve()
+    service.root.mkdir(parents=True, exist_ok=True)
+    service.host_root = str(tmp_path)
+    service.client = fake
+    service.agent_id = ""
+    service.network = SimpleNamespace(name="unicore-runtime")
+    return service
+
+
+# ---------------------------------------------------------------------------
+# 工作区文件
+# ---------------------------------------------------------------------------
+
+
+def _workspace(service: RuntimeAgentService):
+    workspace = service._instance_workspace(INSTANCE_ID)
+    workspace.mkdir(parents=True, exist_ok=True)
+    return workspace
+
+
+def test_files_roundtrip_and_optimistic_lock(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+
+    created = service.write_text_file(INSTANCE_ID, "notes/a.txt", "hello")
+    assert created["size"] == 5
+    assert len(created["sha256"]) == 64
+    assert (workspace / "notes" / "a.txt").read_text(encoding="utf-8") == "hello"
+
+    # 读取返回 sha
+    read = service.read_text_file(INSTANCE_ID, "notes/a.txt")
+    assert read["content"] == "hello"
+
+    # 带过期 sha 写入 → 409
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.write_text_file(INSTANCE_ID, "notes/a.txt", "new", expected_sha256="0" * 64)
+    assert exc.value.status_code == 409
+
+    # 正确 sha 写入成功
+    service.write_text_file(INSTANCE_ID, "notes/a.txt", "new", expected_sha256=read["sha256"])
+    assert (workspace / "notes" / "a.txt").read_text(encoding="utf-8") == "new"
+
+
+def test_path_traversal_is_rejected(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    _workspace(service)
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.read_text_file(INSTANCE_ID, "../../etc/passwd")
+    assert exc.value.status_code == 422
+
+
+def test_list_upload_rename_delete(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+    (workspace / "docs").mkdir()
+
+    entry = service.upload_file(INSTANCE_ID, "docs", "a.txt", b"data")
+    assert entry["name"] == "a.txt"
+    listing = service.list_files(INSTANCE_ID, "docs")
+    assert [item["name"] for item in listing["entries"]] == ["a.txt"]
+
+    renamed = service.rename_path(INSTANCE_ID, "docs/a.txt", "b.txt")
+    assert renamed["path"] == "docs/b.txt"
+
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.delete_path(INSTANCE_ID, "docs", recursive=False)
+    assert exc.value.status_code == 409
+    service.delete_path(INSTANCE_ID, "docs", recursive=True)
+    assert not (workspace / "docs").exists()
+
+
+def test_binary_read_is_415(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+    (workspace / "x.bin").write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.read_text_file(INSTANCE_ID, "x.bin")
+    assert exc.value.status_code == 415
+
+
+# ---------------------------------------------------------------------------
+# 容器生命周期
+# ---------------------------------------------------------------------------
+
+
+def _meta(**overrides) -> AgentInstanceMeta:
+    values = dict(
+        instance_id=INSTANCE_ID,
+        image="ubuntu-desktop:1.0",
+        workspace_subdir=WORKSPACE_SUBDIR,
+        cpu=4,
+        memory_mb=8192,
+        runtime_class="interactive_desktop",
+    )
+    values.update(overrides)
+    return AgentInstanceMeta(**values)
+
+
+def test_upsert_creates_container_and_keeps_workspace(tmp_path, monkeypatch):
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: None)
+    workspace = service._safe_workspace(WORKSPACE_SUBDIR)
+    workspace.mkdir(parents=True)
+    (workspace / "keep.txt").write_text("data", encoding="utf-8")
+
+    result = service.upsert(_meta())
+
+    assert result["reused"] is False
+    assert result["container_name"] == f"uc-{INSTANCE_ID}"
+    assert (workspace / "keep.txt").exists(), "upsert 不得清空已有工作区"
+    created = fake.containers.created[0]
+    assert created["name"] == f"uc-{INSTANCE_ID}"
+    assert created["labels"][INSTANCE_LABEL] == INSTANCE_ID
+    assert created["labels"][MANAGED_LABEL] == "true"
+    assert created["labels"][RUNTIME_CLASS_LABEL] == "interactive_desktop"
+    assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
+    assert created["mem_limit"] == "8192m"
+
+
+def test_upsert_is_idempotent_when_running(tmp_path, monkeypatch):
+    existing = _FakeContainer(
+        f"uc-{INSTANCE_ID}",
+        status="running",
+        labels={INSTANCE_LABEL: INSTANCE_ID, MANAGED_LABEL: "true"},
+    )
+    fake = _FakeDocker({f"uc-{INSTANCE_ID}": existing})
+    service = _service(tmp_path, fake)
+
+    result = service.upsert(_meta())
+
+    assert result["reused"] is True
+    assert result["status"] == "running"
+    assert fake.containers.created == []
+
+
+def test_upsert_headless_uses_sleep_entrypoint(tmp_path):
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    service.upsert(_meta(runtime_class="headless"))
+    created = fake.containers.created[0]
+    assert created["entrypoint"] == ["/bin/sh", "-c", "exec sleep infinity"]
+    assert "VNC_PW" not in created["environment"]
+
+
+def test_upsert_rejects_unknown_image(tmp_path):
+    fake = _FakeDocker(images_exist=False)
+    service = _service(tmp_path, fake)
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.upsert(_meta())
+    assert exc.value.status_code == 503
+
+
+def test_stop_start_restart_delete(tmp_path, monkeypatch):
+    existing = _FakeContainer(f"uc-{INSTANCE_ID}", status="running")
+    fake = _FakeDocker({f"uc-{INSTANCE_ID}": existing})
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: None)
+
+    assert service.stop(INSTANCE_ID)["status"] == "stopped"
+    assert existing.stopped is True
+    assert service.start(INSTANCE_ID)["status"] == "running"
+    assert existing.started is True
+    assert service.restart(INSTANCE_ID)["status"] == "running"
+    assert existing.restarted is True
+
+    workspace = _workspace(service)
+    (workspace / "keep.txt").write_text("data", encoding="utf-8")
+    service.delete(INSTANCE_ID)
+    assert existing.removed is True
+    assert (workspace / "keep.txt").exists(), "默认删除不清理工作区（工作区独立生命周期）"
+
+    service.delete(INSTANCE_ID, purge_workspace=True)
+    assert not workspace.exists()
+
+
+def test_read_log_reads_docker_tail(tmp_path):
+    existing = _FakeContainer(f"uc-{INSTANCE_ID}", status="running")
+    service = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing}))
+    payload = service.read_log(INSTANCE_ID, tail=50)
+    assert payload["exists"] is True
+    assert payload["content"] == "line-1\nline-2\n"
+
+
+def test_vnc_target_rejects_headless(tmp_path):
+    existing = _FakeContainer(
+        f"uc-{INSTANCE_ID}",
+        status="running",
+        labels={RUNTIME_CLASS_LABEL: "headless"},
+    )
+    service = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing}))
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.vnc_target(INSTANCE_ID)
+    assert exc.value.status_code == 409
+
+
+def test_resources_snapshot(tmp_path):
+    existing = _FakeContainer(
+        f"uc-{INSTANCE_ID}",
+        status="running",
+        labels={INSTANCE_LABEL: INSTANCE_ID, MANAGED_LABEL: "true"},
+    )
+    service = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing}))
+    payload = service.resources()
+    assert payload["host"]["cpu_count"] == 8
+    assert payload["containers"][0]["instance_id"] == INSTANCE_ID
+    assert payload["containers"][0]["cpu_percent"] == 40.0
+    assert payload["containers"][0]["memory_usage_bytes"] == 900
+    assert payload["gpu"]["available"] is False

@@ -1,0 +1,488 @@
+"""UniCore Node Agent HTTP 服务（批 2）。
+
+- 控制面调用：``/v1/instances/*``（Token: ``X-Runtime-Agent-Token``）
+- 浏览器访问桌面：``/runtime/{instance_id}/{token}/vnc/*``（票据由控制面签发）
+- 节点心跳：由 ``heartbeat.py`` 向控制面注册并上报容量
+
+场景包相关端点已随「只做容器」剥离
+（原 ``/pack/files`` / ``/edits`` / ``/rebuild`` / ``/sync`` 不再存在）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+import ssl
+from contextlib import asynccontextmanager, suppress
+from typing import Any
+
+import httpx
+import websockets
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.websockets import WebSocketDisconnect
+
+from ..config import settings
+from ..runtime_security import AccessTokenError, verify_access_token
+from .heartbeat import heartbeat_loop
+from .service import (
+    AgentCreateFileIn,
+    AgentFileWriteIn,
+    AgentInstanceMeta,
+    AgentPathIn,
+    AgentRenameIn,
+    RuntimeAgentService,
+    RuntimeAgentServiceError,
+    get_service,
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = None
+    if settings.runtime_control_url and settings.runtime_join_token and settings.runtime_node_endpoint:
+        task = asyncio.create_task(heartbeat_loop())
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+app = FastAPI(title="UniCore Runtime Agent", version=settings.app_version, lifespan=lifespan)
+logger = logging.getLogger("unicore.agent.vnc")
+
+
+def require_agent_token(x_runtime_agent_token: str | None = Header(default=None)) -> None:
+    expected = settings.runtime_agent_token
+    if not expected or not x_runtime_agent_token or not hmac.compare_digest(x_runtime_agent_token, expected):
+        raise HTTPException(401, "invalid runtime agent token")
+
+
+def _service_or_503() -> RuntimeAgentService:
+    try:
+        return get_service()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"Runtime Agent 未就绪：{exc}") from exc
+
+
+def _ssl_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def _call(fn, *args, **kwargs) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# 状态 / 资源 / 镜像
+# ---------------------------------------------------------------------------
+
+
+@app.get("/healthz")
+def healthz():
+    try:
+        service = _service_or_503()
+        service.client.ping()
+        return {"status": "ok"}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/v1/status")
+def status(_: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        service.client.ping()
+        image = settings.runtime_default_image
+        image_ok = False
+        if image:
+            try:
+                service.client.images.get(image)
+                image_ok = True
+            except Exception:  # noqa: BLE001
+                image_ok = False
+        containers = service.managed_containers(all=True)
+        return {
+            "docker_ok": True,
+            "image": image,
+            "image_ok": image_ok,
+            "containers": len(containers),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "docker_ok": False,
+            "image": settings.runtime_default_image,
+            "image_ok": False,
+            "detail": str(exc),
+        }
+
+
+@app.get("/v1/resources")
+def resources(_: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.resources()
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/images/check")
+def check_image(ref: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.check_image(ref)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# 实例生命周期
+# ---------------------------------------------------------------------------
+
+
+@app.put("/v1/instances/{instance_id}")
+async def upsert_instance(
+    instance_id: str,
+    metadata: str = Form(...),
+    _: None = Depends(require_agent_token),
+):
+    """幂等创建/复用：调度重试与并发分发都调用这里。"""
+    service = _service_or_503()
+    try:
+        meta = AgentInstanceMeta.model_validate_json(metadata)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(422, f"invalid metadata: {exc}") from exc
+    if meta.instance_id != instance_id:
+        raise HTTPException(422, "metadata.instance_id 与 URL 不一致")
+    try:
+        return await asyncio.to_thread(service.upsert, meta)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances")
+def list_instances(_: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return {"items": service.list_instances()}
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances/{instance_id}")
+def get_instance(instance_id: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.get(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/start")
+def start_instance(instance_id: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.start(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/stop")
+def stop_instance(instance_id: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.stop(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/restart")
+def restart_instance(instance_id: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.restart(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.delete("/v1/instances/{instance_id}", status_code=204)
+def delete_instance(
+    instance_id: str,
+    purge_workspace: bool = False,
+    _: None = Depends(require_agent_token),
+):
+    service = _service_or_503()
+    try:
+        service.delete(instance_id, purge_workspace=purge_workspace)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances/{instance_id}/logs")
+def read_log(instance_id: str, tail: int = 200, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.read_log(instance_id, tail=tail)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances/{instance_id}/diagnostics")
+def diagnostics(instance_id: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.diagnostics(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# 工作区文件
+# ---------------------------------------------------------------------------
+
+
+@app.get("/v1/instances/{instance_id}/files")
+def list_files(instance_id: str, path: str = "", _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.list_files(instance_id, path)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances/{instance_id}/files/download")
+def download_file(instance_id: str, path: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        target, filename = service.download_path(instance_id, path)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return FileResponse(target, filename=filename, media_type="application/octet-stream")
+
+
+@app.post("/v1/instances/{instance_id}/files/upload")
+async def upload_file(
+    instance_id: str,
+    file: UploadFile = File(...),
+    dir_path: str = Form(""),
+    overwrite: bool = Form(False),
+    _: None = Depends(require_agent_token),
+):
+    service = _service_or_503()
+    data = await file.read()
+    try:
+        return await asyncio.to_thread(
+            service.upload_file,
+            instance_id,
+            dir_path,
+            file.filename or "",
+            data,
+            overwrite=overwrite,
+        )
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.get("/v1/instances/{instance_id}/files/content")
+def read_file_content(instance_id: str, path: str = "", _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.read_text_file(instance_id, path)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.put("/v1/instances/{instance_id}/files/content")
+def write_file_content(
+    instance_id: str,
+    body: AgentFileWriteIn,
+    _: None = Depends(require_agent_token),
+):
+    service = _service_or_503()
+    try:
+        return service.write_text_file(
+            instance_id,
+            body.path,
+            body.content,
+            expected_sha256=body.expected_sha256,
+        )
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/files/mkdir")
+def make_directory(instance_id: str, body: AgentPathIn, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.create_directory(instance_id, body.path)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/files/new")
+def create_file(instance_id: str, body: AgentCreateFileIn, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.create_text_file(instance_id, body.path, body.content)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/instances/{instance_id}/files/rename")
+def rename_path(instance_id: str, body: AgentRenameIn, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.rename_path(instance_id, body.path, body.new_name)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.delete("/v1/instances/{instance_id}/files", status_code=204)
+def delete_path(
+    instance_id: str,
+    path: str = "",
+    recursive: bool = False,
+    _: None = Depends(require_agent_token),
+):
+    service = _service_or_503()
+    try:
+        service.delete_path(instance_id, path, recursive=recursive)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# 桌面（KasmVNC）反向代理
+# ---------------------------------------------------------------------------
+
+
+def _vnc_upstream(instance_id: str, token: str) -> tuple[str, int]:
+    try:
+        verify_access_token(token, instance_id, settings.runtime_access_secret)
+    except AccessTokenError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    service = _service_or_503()
+    try:
+        return service.vnc_target(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.api_route("/runtime/{instance_id}/{token}/vnc", methods=["GET", "HEAD", "OPTIONS"])
+@app.api_route("/runtime/{instance_id}/{token}/vnc/{path:path}", methods=["GET", "HEAD", "OPTIONS"])
+async def vnc_http(request: Request, instance_id: str, token: str, path: str = ""):
+    host, port = _vnc_upstream(instance_id, token)
+    upstream_path = "/" + path
+    query = request.url.query
+    url = f"https://{host}:{port}{upstream_path}" + (f"?{query}" if query else "")
+    headers = {
+        key: value
+        for key, value in request.headers.items()
+        if key.lower() not in {"host", "connection", "content-length", "transfer-encoding", "upgrade"}
+    }
+    body = await request.body()
+    client = httpx.AsyncClient(verify=False, timeout=60, follow_redirects=False)
+    try:
+        upstream_request = client.build_request(request.method, url, headers=headers, content=body)
+        response = await client.send(upstream_request, stream=True)
+    except httpx.HTTPError as exc:
+        await client.aclose()
+        raise HTTPException(502, f"VNC upstream error: {exc}") from exc
+
+    response_headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower()
+        not in {
+            "content-length",
+            "content-encoding",
+            "transfer-encoding",
+            "connection",
+            "x-frame-options",
+        }
+    }
+    response_headers["Referrer-Policy"] = "no-referrer"
+    response_headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+
+    async def close_upstream() -> None:
+        await response.aclose()
+        await client.aclose()
+
+    return StreamingResponse(
+        response.aiter_raw(),
+        status_code=response.status_code,
+        headers=response_headers,
+        media_type=response.headers.get("content-type"),
+        background=BackgroundTask(close_upstream),
+    )
+
+
+@app.websocket("/runtime/{instance_id}/{token}/vnc/{path:path}")
+async def vnc_websocket(websocket: WebSocket, instance_id: str, token: str, path: str = ""):
+    try:
+        host, port = _vnc_upstream(instance_id, token)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    requested = websocket.headers.get("sec-websocket-protocol", "")
+    subprotocol = "binary" if "binary" in requested else None
+    await websocket.accept(subprotocol=subprotocol)
+    upstream_uri = f"wss://{host}:{port}/{path}"
+    try:
+        async with websockets.connect(
+            upstream_uri,
+            ssl=_ssl_context(),
+            origin=f"https://{host}:{port}",
+            subprotocols=[subprotocol] if subprotocol else None,
+            max_size=None,
+            # KasmVNC's websockify does not answer RFC 6455 ping frames reliably.
+            ping_interval=None,
+            ping_timeout=None,
+        ) as upstream:
+
+            async def client_to_upstream() -> None:
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return
+                    if message.get("bytes") is not None:
+                        await upstream.send(message["bytes"])
+                    elif message.get("text") is not None:
+                        await upstream.send(message["text"])
+
+            async def upstream_to_client() -> None:
+                async for message in upstream:
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                with_exc = task.exception()
+                if with_exc and not isinstance(with_exc, WebSocketDisconnect):
+                    raise with_exc
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001
+        logger.exception("VNC websocket proxy failed: instance=%s path=%s", instance_id, path)
+        try:
+            await websocket.close(code=1011)
+        except Exception:  # noqa: BLE001
+            pass

@@ -191,3 +191,75 @@ class NodeOut(ORM):
 class NodeListOut(BaseModel):
     items: list[NodeOut]
     total: int
+
+
+# ============================ 会话 / 实例（批 2）============================
+
+
+class SessionCreateIn(BaseModel):
+    """管理端创建会话（批 2 内部接口；批 3 平台 API 会复用同一组字段）。"""
+
+    name: str = Field(default="", max_length=200)
+    external_user_id: str = Field(min_length=1, max_length=100)
+    external_ref: dict[str, Any] = Field(default_factory=dict)
+    template_code: str | None = Field(default=None, max_length=120)
+    image_version_id: uuid.UUID
+    resource_profile_id: uuid.UUID | None = None
+    runtime_class: Literal["interactive_desktop", "headless", "batch"] = "interactive_desktop"
+    cpu: int | None = Field(default=None, ge=1, le=16)
+    memory_mb: int | None = Field(default=None, ge=1024, le=32768)
+    ttl_minutes: int | None = Field(default=None, ge=5, le=480)
+
+
+class InstanceOut(ORM):
+    instance_no: str
+    name: str
+    runtime_type: str
+    status: str
+    runtime_class: str
+    cpu: int
+    memory_mb: int
+    runtime_ref: str | None = None
+    node_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+    started_at: datetime | None = None
+    stopped_at: datetime | None = None
+    expires_at: datetime | None = None
+    last_error: str | None = None
+
+
+class SessionOut(BaseModel):
+    session_no: str
+    name: str
+    external_user_id: str
+    external_ref: dict[str, Any] = Field(default_factory=dict)
+    template_code: str | None = None
+    status: str
+    ttl_seconds: int
+    expires_at: datetime | None = None
+    created_at: datetime
+    closed_at: datetime | None = None
+    closed_reason: str | None = None
+    instances: list[InstanceOut] = Field(default_factory=list)
+
+
+class SessionListOut(BaseModel):
+    items: list[SessionOut]
+    total: int
+
+
+class AccessOut(BaseModel):
+    session_no: str
+    instance_no: str
+    kind: Literal["desktop", "terminal"]
+    url: str
+    expires_at: datetime
+
+
+class LogsOut(BaseModel):
+    session_no: str
+    instance_no: str
+    exists: bool
+    content: str = ""
+    size: int = 0
+    truncated: bool = False

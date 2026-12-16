@@ -109,5 +109,5 @@ def test_dispatch_metadata_carries_runtime_class():
     metadata = _metadata(instance, "instances/uc-i-0001")
     assert metadata["runtime_class"] == "headless"
     # Agent 侧容器标识 = 实例 ID
-    assert metadata["session_id"] == str(instance.id)
+    assert metadata["instance_id"] == str(instance.id)
     assert metadata["workspace_subdir"] == "instances/uc-i-0001"

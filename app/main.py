@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 
 from .config import settings
-from .routers import catalog, nodes
+from .routers import catalog, nodes, sessions
 from .runtime_maintenance import maintenance_loop
 from .runtime_scheduler import scheduler_worker
 
@@ -37,6 +37,7 @@ app = FastAPI(
 
 # 管理端：/api/admin/v1/runtime/*
 app.include_router(catalog.router, prefix=settings.admin_prefix)
+app.include_router(sessions.router, prefix=settings.admin_prefix)
 # 节点侧：/api/v1/runtime/nodes/*（与 Agent 的 RUNTIME_CONTROL_URL 对齐）
 app.include_router(nodes.router, prefix=settings.api_prefix)
 

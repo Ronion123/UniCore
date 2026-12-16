@@ -1,0 +1,914 @@
+"""UniCore Node Agent 服务（批 2）。
+
+搬自 embodied-sim-platform 的 ``runtime_agent/service.py``，按「只做容器」剥离：
+- **移除**：场景包（``AgentPackRef`` / ``_ensure_pack`` / manifest / 同步 / 重建 / 本地改动导出 / 自动运行 run.sh）；
+- **保留**：容器生命周期（幂等创建 / 启动 / 停止 / 重启 / 删除）、工作区文件、
+  日志、诊断、资源快照、VNC 目标；
+- **改名**：``session`` → ``instance``；容器名 ``simrt-{id}`` → ``uc-{id}``；
+  标签 ``com.embodied-sim.*`` → ``com.unicore.*``。
+
+容器内的场景/内容由业务平台在拿到实例后自行送入（见 design 0007 §9），
+Agent 不感知场景。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import secrets
+import shutil
+import socket
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import docker
+import httpx
+from docker.errors import APIError, ImageNotFound, NotFound
+from pydantic import BaseModel, Field
+
+from ..config import settings
+
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+MAX_FILE_LIST_ENTRIES = 2000
+MAX_LOG_READ_BYTES = 256 * 1024
+
+# 幂等创建：容器已存在且在这些状态时直接复用，绝不删除（调度重试/并发分发会重复调用）
+REUSABLE_CONTAINER_STATUSES = frozenset({"running", "created", "restarting", "paused"})
+
+MANAGED_LABEL = "com.unicore.managed"
+INSTANCE_LABEL = "com.unicore.instance-id"
+RUNTIME_CLASS_LABEL = "com.unicore.runtime-class"
+AGENT_LABEL = "com.unicore.agent"
+
+
+class AgentInstanceMeta(BaseModel):
+    """控制面下发给 Agent 的实例创建参数。
+
+    ``instance_id`` 同时是 Agent 侧的容器标识（一个实例 = 一个容器）。
+    """
+
+    instance_id: str
+    image: str
+    workspace_subdir: str
+    cpu: int = Field(default=4, ge=1, le=16)
+    memory_mb: int = Field(default=8192, ge=1024, le=32768)
+    ttl_seconds: int = 7200
+    # interactive_desktop：KasmVNC 桌面；headless：不启动桌面，仅保留运行壳
+    runtime_class: str = "interactive_desktop"
+
+
+class AgentFileWriteIn(BaseModel):
+    """文本文件写入请求；`expected_sha256` 用于乐观并发校验。"""
+
+    path: str = Field(min_length=1, max_length=500)
+    content: str
+    expected_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class AgentPathIn(BaseModel):
+    """目录 / 文件路径请求。"""
+
+    path: str = Field(min_length=1, max_length=500)
+
+
+class AgentCreateFileIn(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    content: str = ""
+
+
+class AgentRenameIn(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    new_name: str = Field(min_length=1, max_length=200)
+
+
+class RuntimeAgentServiceError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int = 500):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def should_reuse_container(status: str) -> bool:
+    return status in REUSABLE_CONTAINER_STATUSES
+
+
+class RuntimeAgentService:
+    def __init__(self) -> None:
+        self.client = docker.from_env()
+        self.root = Path(settings.runtime_data_dir).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        # Agent 可能在容器内运行：自己看到 /runtime-data，Docker 守护进程需要宿主机实际路径
+        self.host_root = (settings.runtime_host_data_dir or settings.runtime_data_dir).rstrip("/\\")
+        self.agent_id = settings.runtime_agent_id.strip()
+        self.network = self._ensure_network()
+        self._attach_self_to_network(self.network)
+        self._reconnect_managed_containers()
+
+    # ------------------------------------------------------------------
+    # docker network / managed containers
+    # ------------------------------------------------------------------
+    def _managed_filters(self) -> dict[str, Any]:
+        labels = [f"{MANAGED_LABEL}=true"]
+        agent_id = getattr(self, "agent_id", "")
+        if agent_id:
+            labels.append(f"{AGENT_LABEL}={agent_id}")
+        return {"label": labels}
+
+    def managed_containers(self, *, all: bool = False):
+        return self.client.containers.list(filters=self._managed_filters(), all=all)
+
+    def _ensure_network(self):
+        name = settings.runtime_network
+        try:
+            return self.client.networks.get(name)
+        except NotFound:
+            try:
+                return self.client.networks.create(
+                    name,
+                    driver="bridge",
+                    internal=settings.runtime_network_internal,
+                    labels={MANAGED_LABEL: "true"},
+                )
+            except APIError as exc:
+                raise RuntimeAgentServiceError(f"创建运行网络失败：{exc}", status_code=503) from exc
+
+    def _attach_self_to_network(self, network) -> None:
+        """Agent 容器默认可能不在运行网络上；用容器 hostname（Docker ID）自挂。"""
+        try:
+            container = self.client.containers.get(socket.gethostname())
+        except NotFound:
+            return  # 原生进程运行，没有 Agent 容器可挂
+        except APIError:
+            return
+        try:
+            network.connect(container)
+        except APIError as exc:
+            if "already exists" not in str(exc).lower() and "already connected" not in str(exc).lower():
+                raise RuntimeAgentServiceError(f"Agent 挂载运行网络失败：{exc}", status_code=503) from exc
+
+    def _reconnect_managed_containers(self) -> None:
+        """Agent/网络重启后，把仍在运行的实例容器重新挂回运行网络。"""
+        try:
+            containers = self.client.containers.list(filters=self._managed_filters(), all=True)
+        except APIError:
+            return
+        for container in containers:
+            try:
+                container.reload()
+                if container.status not in ("running", "created", "restarting"):
+                    continue
+                networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
+                if self.network.name in networks:
+                    continue
+                self.network.connect(container)
+            except APIError:
+                continue
+
+    # ------------------------------------------------------------------
+    # paths / validation
+    # ------------------------------------------------------------------
+    def _safe_workspace(self, subdir: str) -> Path:
+        parts = Path(subdir).parts
+        if Path(subdir).is_absolute() or any(part == ".." for part in parts):
+            raise RuntimeAgentServiceError("非法 workspace 路径", status_code=422)
+        workspace = (self.root / subdir / "workspace").resolve()
+        if self.root not in workspace.parents:
+            raise RuntimeAgentServiceError("workspace 越界", status_code=422)
+        return workspace
+
+    def _host_workspace(self, subdir: str) -> str:
+        parts = Path(subdir).parts
+        if Path(subdir).is_absolute() or any(part == ".." for part in parts):
+            raise RuntimeAgentServiceError("非法 workspace 路径", status_code=422)
+        relative = subdir.replace("\\", "/")
+        return f"{self.host_root}/{relative}/workspace"
+
+    def _instance_workspace(self, instance_id: str) -> Path:
+        try:
+            iid = str(uuid.UUID(instance_id))
+        except ValueError as exc:
+            raise RuntimeAgentServiceError("非法 instance id", status_code=422) from exc
+        workspace = (self.root / "instances" / iid / "workspace").resolve()
+        if self.root not in workspace.parents:
+            raise RuntimeAgentServiceError("workspace 越界", status_code=422)
+        return workspace
+
+    @staticmethod
+    def _chown_workspace(workspace: Path) -> None:
+        """把实例 workspace 交给桌面镜像内的 kasm-user（uid/gid 1000）。
+
+        runtime image 最终以 kasm-user 启动（KasmVNC / 桌面 / 终端都要写 /workspace）；
+        Agent 以 root 创建目录，必须显式 chown。非 POSIX 环境跳过。
+        """
+        if os.name != "posix":
+            return
+        try:
+            for current, dirs, files in os.walk(workspace):
+                for path in [
+                    Path(current),
+                    *(Path(current) / name for name in dirs),
+                    *(Path(current) / name for name in files),
+                ]:
+                    try:
+                        os.chown(path, 1000, 1000)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    @staticmethod
+    def _relative_path(relative: str | None) -> PurePosixPath:
+        raw = (relative or "").strip().replace("\\", "/")
+        if "\x00" in raw:
+            raise RuntimeAgentServiceError("路径包含非法字符", status_code=422)
+        path = PurePosixPath(raw)
+        if path.is_absolute() or any(part == ".." for part in path.parts):
+            raise RuntimeAgentServiceError("路径越界", status_code=422)
+        return path
+
+    def _resolve_workspace_path(self, instance_id: str, relative: str | None) -> tuple[Path, PurePosixPath, Path]:
+        workspace = self._instance_workspace(instance_id)
+        rel = self._relative_path(relative)
+        target = (workspace / rel).resolve()
+        if target != workspace and workspace not in target.parents:
+            raise RuntimeAgentServiceError("路径越界", status_code=422)
+        current = workspace
+        for part in rel.parts:
+            current = current / part
+            if current.is_symlink():
+                raise RuntimeAgentServiceError("不允许访问符号链接", status_code=422)
+        return workspace, rel, target
+
+    @staticmethod
+    def _display_relative(rel: PurePosixPath) -> str:
+        value = rel.as_posix()
+        return "" if value == "." else value
+
+    @staticmethod
+    def _file_entry(path: Path, relative: PurePosixPath) -> dict[str, Any]:
+        stat = path.stat()
+        is_dir = path.is_dir()
+        return {
+            "name": path.name,
+            "path": relative.as_posix(),
+            "type": "dir" if is_dir else "file",
+            "size": None if is_dir else stat.st_size,
+            "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    # workspace files
+    # ------------------------------------------------------------------
+    def list_files(self, instance_id: str, relative: str | None = None) -> dict[str, Any]:
+        workspace, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not workspace.exists():
+            raise RuntimeAgentServiceError("workspace 不存在", status_code=404)
+        if not target.exists():
+            raise RuntimeAgentServiceError("路径不存在", status_code=404)
+        if not target.is_dir():
+            raise RuntimeAgentServiceError("不是目录", status_code=400)
+        entries: list[dict[str, Any]] = []
+        truncated = False
+        for child in sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower())):
+            if child.is_symlink():
+                continue
+            if len(entries) >= MAX_FILE_LIST_ENTRIES:
+                truncated = True
+                break
+            entries.append(self._file_entry(child, rel / child.name))
+        parent = None if rel == PurePosixPath(".") else self._display_relative(rel.parent) or None
+        return {
+            "path": self._display_relative(rel),
+            "parent": parent,
+            "entries": entries,
+            "truncated": truncated,
+        }
+
+    def download_path(self, instance_id: str, relative: str | None) -> tuple[Path, str]:
+        _, _, target = self._resolve_workspace_path(instance_id, relative)
+        if not target.exists() or not target.is_file():
+            raise RuntimeAgentServiceError("文件不存在", status_code=404)
+        return target, target.name
+
+    def upload_file(
+        self,
+        instance_id: str,
+        dir_relative: str | None,
+        filename: str,
+        data: bytes,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise RuntimeAgentServiceError("文件超过上传上限", status_code=413)
+        safe_name = Path(filename or "").name
+        if not safe_name or safe_name in (".", "..") or safe_name != filename or "\x00" in safe_name:
+            raise RuntimeAgentServiceError("非法文件名", status_code=422)
+        if len(safe_name) > 200:
+            raise RuntimeAgentServiceError("文件名过长", status_code=422)
+        _, rel, directory = self._resolve_workspace_path(instance_id, dir_relative)
+        if not directory.exists() or not directory.is_dir():
+            raise RuntimeAgentServiceError("上传目录不存在", status_code=404)
+        target = directory / safe_name
+        if target.exists() and target.is_dir():
+            raise RuntimeAgentServiceError("同名目录已存在", status_code=409)
+        if target.exists() and not overwrite:
+            raise RuntimeAgentServiceError("同名文件已存在", status_code=409)
+        if target.is_symlink():
+            raise RuntimeAgentServiceError("不允许写入符号链接", status_code=422)
+        temp = directory / f".upload-{uuid.uuid4().hex}.tmp"
+        try:
+            temp.write_bytes(data)
+            temp.replace(target)
+        finally:
+            if temp.exists():
+                temp.unlink(missing_ok=True)
+        return self._file_entry(target, rel / safe_name)
+
+    # ------------------------------------------------------------------
+    # 文本文件读写
+    # ------------------------------------------------------------------
+    MAX_TEXT_BYTES = 2 * 1024 * 1024
+
+    @classmethod
+    def _decode_text(cls, data: bytes) -> str:
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RuntimeAgentServiceError("二进制文件不支持在线编辑，请下载查看", status_code=415) from exc
+
+    def read_text_file(self, instance_id: str, relative: str | None) -> dict[str, Any]:
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("缺少文件路径", status_code=422)
+        if not target.exists() or not target.is_file():
+            raise RuntimeAgentServiceError("文件不存在", status_code=404)
+        size = target.stat().st_size
+        if size > self.MAX_TEXT_BYTES:
+            raise RuntimeAgentServiceError(
+                f"文件超过 {self.MAX_TEXT_BYTES // (1024 * 1024)}MB，请下载后查看", status_code=413
+            )
+        data = target.read_bytes()
+        return {
+            "path": rel.as_posix(),
+            "content": self._decode_text(data),
+            "size": size,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "modified_at": datetime.fromtimestamp(target.stat().st_mtime, tz=timezone.utc).isoformat(),
+        }
+
+    def write_text_file(
+        self,
+        instance_id: str,
+        relative: str | None,
+        content: str,
+        *,
+        expected_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """原子写入文本文件；带 expected_sha256 时做乐观并发校验。"""
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("缺少文件路径", status_code=422)
+        data = content.encode("utf-8")
+        if len(data) > self.MAX_TEXT_BYTES:
+            raise RuntimeAgentServiceError(
+                f"内容超过 {self.MAX_TEXT_BYTES // (1024 * 1024)}MB 的编辑上限", status_code=413
+            )
+        if target.exists() and target.is_dir():
+            raise RuntimeAgentServiceError("目标是目录", status_code=409)
+        current_sha = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+        if expected_sha256 is not None and current_sha != expected_sha256:
+            raise RuntimeAgentServiceError(
+                "文件已被修改（容器内或其它窗口），请重新加载后再保存", status_code=409
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = target.parent / f".write-{uuid.uuid4().hex}.tmp"
+        try:
+            temp.write_bytes(data)
+            temp.replace(target)
+        finally:
+            if temp.exists():
+                temp.unlink(missing_ok=True)
+        return {
+            "path": rel.as_posix(),
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "modified_at": datetime.fromtimestamp(target.stat().st_mtime, tz=timezone.utc).isoformat(),
+        }
+
+    @staticmethod
+    def _safe_name(name: str) -> str:
+        candidate = (name or "").strip()
+        if (
+            not candidate
+            or candidate in (".", "..")
+            or "\x00" in candidate
+            or "/" in candidate
+            or "\\" in candidate
+            or candidate != Path(candidate).name
+        ):
+            raise RuntimeAgentServiceError("非法名称", status_code=422)
+        if len(candidate) > 200:
+            raise RuntimeAgentServiceError("名称过长", status_code=422)
+        return candidate
+
+    def create_directory(self, instance_id: str, relative: str | None) -> dict[str, Any]:
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("缺少目录路径", status_code=422)
+        if target.exists():
+            raise RuntimeAgentServiceError("同名文件或目录已存在", status_code=409)
+        target.mkdir(parents=True, exist_ok=True)
+        return self._file_entry(target, rel)
+
+    def create_text_file(self, instance_id: str, relative: str | None, content: str = "") -> dict[str, Any]:
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("缺少文件路径", status_code=422)
+        if target.exists():
+            raise RuntimeAgentServiceError("同名文件或目录已存在", status_code=409)
+        written = self.write_text_file(instance_id, relative, content)
+        return self._file_entry(target, rel) | {"sha256": written["sha256"]}
+
+    def rename_path(self, instance_id: str, relative: str | None, new_name: str) -> dict[str, Any]:
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("缺少路径", status_code=422)
+        if not target.exists():
+            raise RuntimeAgentServiceError("路径不存在", status_code=404)
+        if target.is_symlink():
+            raise RuntimeAgentServiceError("不允许操作符号链接", status_code=422)
+        safe = self._safe_name(new_name)
+        destination = target.parent / safe
+        if destination.exists():
+            raise RuntimeAgentServiceError("同名文件或目录已存在", status_code=409)
+        target.rename(destination)
+        new_rel = rel.parent / safe
+        return self._file_entry(destination, new_rel)
+
+    def delete_path(self, instance_id: str, relative: str | None, *, recursive: bool = False) -> None:
+        _, rel, target = self._resolve_workspace_path(instance_id, relative)
+        if not rel.parts:
+            raise RuntimeAgentServiceError("不能删除 workspace 根目录", status_code=422)
+        if not target.exists():
+            raise RuntimeAgentServiceError("路径不存在", status_code=404)
+        if target.is_symlink():
+            raise RuntimeAgentServiceError("不允许操作符号链接", status_code=422)
+        if target.is_dir():
+            if any(target.iterdir()) and not recursive:
+                raise RuntimeAgentServiceError("目录非空；确认后可递归删除", status_code=409)
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+
+    # ------------------------------------------------------------------
+    # logs / diagnostics
+    # ------------------------------------------------------------------
+    def read_log(self, instance_id: str, *, tail: int = 200) -> dict[str, Any]:
+        """读取容器日志（Docker logs，取尾部）。"""
+        try:
+            container = self._container(instance_id)
+            raw = container.logs(tail=max(1, min(2000, int(tail))), stdout=True, stderr=True)
+        except RuntimeAgentServiceError as exc:
+            if exc.status_code == 404:
+                return {"instance_id": instance_id, "exists": False, "content": "", "size": 0, "truncated": False}
+            raise
+        except APIError as exc:
+            raise RuntimeAgentServiceError(f"读取容器日志失败：{exc}", status_code=503) from exc
+        size = len(raw)
+        if size > MAX_LOG_READ_BYTES:
+            raw = raw[-MAX_LOG_READ_BYTES:]
+        return {
+            "instance_id": instance_id,
+            "exists": True,
+            "content": raw.decode("utf-8", errors="replace"),
+            "size": size,
+            "truncated": size > MAX_LOG_READ_BYTES,
+        }
+
+    def diagnostics(self, instance_id: str) -> dict[str, Any]:
+        checks: list[dict[str, str]] = []
+        workspace = self._instance_workspace(instance_id)
+        checks.append(
+            {
+                "id": "workspace",
+                "label": "workspace",
+                "status": "pass" if workspace.is_dir() else "fail",
+                "detail": "目录存在" if workspace.is_dir() else "目录不存在",
+            }
+        )
+        try:
+            container = self._container(instance_id)
+            container.reload()
+            container_status = container.status
+        except RuntimeAgentServiceError:
+            container = None
+            container_status = "missing"
+        checks.append(
+            {
+                "id": "container",
+                "label": "运行容器",
+                "status": "pass" if container_status == "running" else "fail",
+                "detail": f"status={container_status}",
+            }
+        )
+        headless = bool(
+            container is not None and (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless"
+        )
+        if container is not None and container_status == "running" and not headless:
+            try:
+                response = httpx.get(
+                    f"https://{self._vnc_host(instance_id)}:{settings.runtime_vnc_port}/",
+                    verify=False,
+                    timeout=3,
+                )
+                checks.append(
+                    {
+                        "id": "kasmvnc",
+                        "label": "KasmVNC",
+                        "status": "pass" if response.status_code in (200, 401) else "warn",
+                        "detail": f"HTTP {response.status_code}",
+                    }
+                )
+            except httpx.HTTPError as exc:
+                checks.append({"id": "kasmvnc", "label": "KasmVNC", "status": "warn", "detail": str(exc)[:180]})
+        return {
+            "instance_id": instance_id,
+            "container_status": container_status,
+            "checks": checks,
+        }
+
+    # ------------------------------------------------------------------
+    # listing / resources / image
+    # ------------------------------------------------------------------
+    def list_instances(self) -> list[dict[str, Any]]:
+        containers = self.client.containers.list(filters=self._managed_filters(), all=True)
+        status_map = {
+            "created": "starting",
+            "running": "running",
+            "exited": "stopped",
+            "dead": "failed",
+            "paused": "stopped",
+            "restarting": "starting",
+        }
+        result = []
+        for container in containers:
+            instance_id = (container.labels or {}).get(INSTANCE_LABEL)
+            if not instance_id:
+                continue
+            result.append(
+                {
+                    "instance_id": instance_id,
+                    "container_name": container.name,
+                    "status": status_map.get(container.status, "failed"),
+                }
+            )
+        return result
+
+    def resources(self) -> dict[str, Any]:
+        """Host/container 资源快照。"""
+        info = self.client.info()
+        cpu_count = int(info.get("NCPU") or 0)
+        memory_total = int(info.get("MemTotal") or 0)
+        memory_available = 0
+        try:
+            meminfo = Path("/proc/meminfo").read_text(encoding="utf-8")
+            values = {}
+            for line in meminfo.splitlines():
+                key, _, rest = line.partition(":")
+                if key in {"MemTotal", "MemAvailable"}:
+                    values[key] = int(rest.strip().split()[0]) * 1024
+            memory_total = values.get("MemTotal", memory_total)
+            memory_available = values.get("MemAvailable", 0)
+        except (OSError, ValueError, IndexError):
+            pass
+        try:
+            disk = shutil.disk_usage(settings.runtime_data_dir)
+            disk_total, disk_free = disk.total, disk.free
+        except OSError:
+            disk_total = disk_free = 0
+
+        image_ref = settings.runtime_default_image
+        image_size = 0
+        if image_ref:
+            try:
+                image_size = int(self.client.images.get(image_ref).attrs.get("Size") or 0)
+            except (ImageNotFound, APIError, AttributeError):
+                pass
+
+        containers: list[dict[str, Any]] = []
+        managed = self.client.containers.list(filters=self._managed_filters(), all=True)
+        for container in managed:
+            instance_id = (container.labels or {}).get(INSTANCE_LABEL)
+            if not instance_id:
+                continue
+            item: dict[str, Any] = {
+                "instance_id": instance_id,
+                "container_name": container.name,
+                "status": container.status,
+                "cpu_percent": None,
+                "memory_usage_bytes": None,
+                "memory_limit_bytes": None,
+                "pids": None,
+            }
+            if container.status == "running":
+                try:
+                    stats = container.stats(stream=False)
+                    cpu_stats = stats.get("cpu_stats") or {}
+                    pre_cpu = stats.get("precpu_stats") or {}
+                    current_cpu = int((cpu_stats.get("cpu_usage") or {}).get("total_usage") or 0)
+                    previous_cpu = int((pre_cpu.get("cpu_usage") or {}).get("total_usage") or 0)
+                    current_system = int(cpu_stats.get("system_cpu_usage") or 0)
+                    previous_system = int(pre_cpu.get("system_cpu_usage") or 0)
+                    online_cpus = int(cpu_stats.get("online_cpus") or cpu_count or 1)
+                    if current_system > previous_system and current_cpu >= previous_cpu:
+                        item["cpu_percent"] = round(
+                            ((current_cpu - previous_cpu) / (current_system - previous_system))
+                            * online_cpus
+                            * 100,
+                            1,
+                        )
+                    memory_stats = stats.get("memory_stats") or {}
+                    usage = int(memory_stats.get("usage") or 0)
+                    cache = int((memory_stats.get("stats") or {}).get("cache") or 0)
+                    item["memory_usage_bytes"] = max(0, usage - cache)
+                    item["memory_limit_bytes"] = int(memory_stats.get("limit") or 0) or None
+                    item["pids"] = (stats.get("pids_stats") or {}).get("current")
+                except (APIError, RuntimeAgentServiceError, ValueError, TypeError):
+                    pass
+            containers.append(item)
+
+        return {
+            "host": {
+                "cpu_count": cpu_count,
+                "memory_total_bytes": memory_total,
+                "memory_available_bytes": memory_available,
+                "disk_total_bytes": disk_total,
+                "disk_free_bytes": disk_free,
+            },
+            "image": {"ref": image_ref, "size_bytes": image_size},
+            "containers": containers,
+            "gpu": {"available": False, "reason": "No GPU requested"},
+        }
+
+    def check_image(self, image_ref: str) -> dict[str, Any]:
+        """检查节点是否已加载指定镜像（供控制面创建前预检）。"""
+        ref = (image_ref or "").strip()
+        if not ref:
+            raise RuntimeAgentServiceError("镜像 ref 不能为空", status_code=422)
+        try:
+            image = self.client.images.get(ref)
+        except (ImageNotFound, NotFound):
+            return {"exists": False, "ref": ref}
+        except APIError as exc:
+            raise RuntimeAgentServiceError(f"查询镜像失败：{exc}", status_code=503) from exc
+        return {
+            "exists": True,
+            "ref": ref,
+            "id": image.id,
+            "size": int((image.attrs or {}).get("Size") or 0),
+        }
+
+    # ------------------------------------------------------------------
+    # container lifecycle
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _container_age_seconds(container) -> float:
+        started_raw = ((container.attrs.get("State") or {}).get("StartedAt") or "")
+        try:
+            started_at = datetime.fromisoformat(started_raw.replace("Z", "+00:00"))
+            return (datetime.now(timezone.utc) - started_at).total_seconds()
+        except (ValueError, AttributeError):
+            return 10_000.0
+
+    def _image(self, image: str) -> None:
+        allowed = settings.runtime_allowed_images.strip()
+        if allowed:
+            names = {item.strip() for item in allowed.split(",") if item.strip()}
+            if image not in names:
+                raise RuntimeAgentServiceError("镜像不在允许清单", status_code=422)
+        try:
+            self.client.images.get(image)
+        except (ImageNotFound, NotFound) as exc:
+            raise RuntimeAgentServiceError(f"镜像不存在：{image}", status_code=503) from exc
+
+    def _container(self, instance_id: str):
+        try:
+            return self.client.containers.get(f"uc-{instance_id}")
+        except NotFound as exc:
+            raise RuntimeAgentServiceError("运行容器不存在", status_code=404) from exc
+
+    def _vnc_host(self, instance_id: str) -> str:
+        return f"uc-{instance_id}"
+
+    def _wait_kasmvnc(self, instance_id: str, timeout_seconds: int = 75) -> None:
+        deadline = time.time() + timeout_seconds
+        last_error = ""
+        host = self._vnc_host(instance_id)
+        port = settings.runtime_vnc_port
+        while time.time() < deadline:
+            try:
+                response = httpx.get(f"https://{host}:{port}/", verify=False, timeout=3)
+                if response.status_code in (200, 401):
+                    return
+            except httpx.HTTPError as exc:
+                last_error = str(exc)
+            time.sleep(1)
+        raise RuntimeAgentServiceError(f"KasmVNC 未在 {timeout_seconds}s 内就绪：{last_error}", status_code=504)
+
+    def _existing_container(self, instance_id: str):
+        try:
+            return self.client.containers.get(f"uc-{instance_id}")
+        except NotFound:
+            return None
+
+    @staticmethod
+    def _public_status(container_status: str) -> str:
+        return {
+            "created": "starting",
+            "running": "running",
+            "exited": "stopped",
+            "dead": "failed",
+            "paused": "stopped",
+            "restarting": "starting",
+        }.get(container_status, "failed")
+
+    @staticmethod
+    def _is_name_conflict(exc: APIError) -> bool:
+        text = str(exc).lower()
+        return getattr(exc, "status_code", None) == 409 or "conflict" in text or "already in use" in text
+
+    def _reused_payload(self, instance_id: str, container) -> dict[str, Any]:
+        return {
+            "instance_id": instance_id,
+            "status": self._public_status(container.status),
+            "container_name": container.name,
+            "host_port": None,
+            "reused": True,
+        }
+
+    def upsert(self, meta: AgentInstanceMeta) -> dict[str, Any]:
+        """幂等创建：已存在可复用的容器直接返回，不删除重建。
+
+        调度器重试、API 超时重发、并发分发都会重复调用；先判断状态再决定是否复用，
+        避免重试时杀掉正在启动的实例。
+
+        工作区**不覆盖**：Workspace 在 UniCore 里是独立生命周期对象（删实例不删数据）。
+        """
+        self._image(meta.image)
+        existing = self._existing_container(meta.instance_id)
+        if existing is not None:
+            if should_reuse_container(existing.status):
+                return self._reused_payload(meta.instance_id, existing)
+            try:
+                existing.remove(force=True)
+            except (APIError, NotFound) as exc:
+                raise RuntimeAgentServiceError(f"清理已退出容器失败：{exc}", status_code=500) from exc
+
+        workspace = self._safe_workspace(meta.workspace_subdir)
+        host_workspace = self._host_workspace(meta.workspace_subdir)
+        workspace.mkdir(parents=True, exist_ok=True)
+        self._chown_workspace(workspace)
+
+        container_name = f"uc-{meta.instance_id}"
+        headless = meta.runtime_class == "headless"
+
+        environment = (
+            {"TZ": "Asia/Shanghai"}
+            if headless
+            else {
+                "DISPLAY": ":1",
+                "VNC_PW": secrets.token_urlsafe(24),
+                "VNCOPTIONS": "-DisableBasicAuth=1",
+                "VNC_RESOLUTION": settings.runtime_vnc_resolution,
+                "TZ": "Asia/Shanghai",
+            }
+        )
+        volumes = {str(host_workspace): {"bind": "/workspace", "mode": "rw"}}
+        try:
+            container = self.client.containers.run(
+                meta.image,
+                name=container_name,
+                detach=True,
+                remove=False,
+                environment=environment,
+                network=self.network.name,
+                volumes=volumes,
+                mem_limit=f"{meta.memory_mb}m",
+                nano_cpus=int(meta.cpu * 1_000_000_000),
+                pids_limit=512,
+                shm_size="1g",
+                # 无头模式覆盖镜像入口：不启动桌面，仅保留容器作为进程壳
+                entrypoint=["/bin/sh", "-c", "exec sleep infinity"] if headless else None,
+                labels={
+                    INSTANCE_LABEL: meta.instance_id,
+                    MANAGED_LABEL: "true",
+                    RUNTIME_CLASS_LABEL: meta.runtime_class,
+                    **({AGENT_LABEL: self.agent_id} if self.agent_id else {}),
+                },
+                restart_policy={"Name": "no"},
+            )
+        except APIError as exc:
+            # 并发分发时另一请求可能已抢先建好容器（409 name conflict）→ 直接复用
+            if self._is_name_conflict(exc):
+                existing = self._existing_container(meta.instance_id)
+                if existing is not None and should_reuse_container(existing.status):
+                    return self._reused_payload(meta.instance_id, existing)
+            raise RuntimeAgentServiceError(f"创建容器失败：{exc}", status_code=503) from exc
+
+        try:
+            if not headless:
+                self._wait_kasmvnc(meta.instance_id)
+        except Exception:
+            try:
+                container.remove(force=True)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+
+        return {
+            "instance_id": meta.instance_id,
+            "status": "running",
+            "container_name": container_name,
+            "host_port": None,
+            "reused": False,
+        }
+
+    def get(self, instance_id: str) -> dict[str, Any]:
+        try:
+            container = self._container(instance_id)
+        except RuntimeAgentServiceError:
+            return {"instance_id": instance_id, "status": "stopped", "host_port": None}
+        return {"instance_id": instance_id, "status": self._public_status(container.status), "host_port": None}
+
+    def start(self, instance_id: str) -> dict[str, Any]:
+        container = self._container(instance_id)
+        headless = (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless"
+        try:
+            container.start()
+            if not headless:
+                self._wait_kasmvnc(instance_id)
+        except (APIError, NotFound) as exc:
+            raise RuntimeAgentServiceError(f"启动容器失败：{exc}", status_code=503) from exc
+        return {"instance_id": instance_id, "status": "running"}
+
+    def stop(self, instance_id: str) -> dict[str, Any]:
+        try:
+            container = self._container(instance_id)
+        except RuntimeAgentServiceError:
+            return {"instance_id": instance_id, "status": "stopped"}
+        try:
+            container.stop(timeout=12)
+        except (APIError, NotFound) as exc:
+            raise RuntimeAgentServiceError(f"停止容器失败：{exc}", status_code=503) from exc
+        return {"instance_id": instance_id, "status": "stopped"}
+
+    def restart(self, instance_id: str) -> dict[str, Any]:
+        container = self._container(instance_id)
+        headless = (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless"
+        try:
+            container.restart(timeout=12)
+            if not headless:
+                self._wait_kasmvnc(instance_id)
+        except (APIError, NotFound) as exc:
+            raise RuntimeAgentServiceError(f"重启容器失败：{exc}", status_code=503) from exc
+        return {"instance_id": instance_id, "status": "running"}
+
+    def delete(self, instance_id: str, *, purge_workspace: bool = False) -> None:
+        """删除容器；``purge_workspace=true`` 时才同时清理 workspace（默认保留）。"""
+        container = None
+        try:
+            container = self._container(instance_id)
+        except RuntimeAgentServiceError:
+            container = None
+        if container is not None:
+            try:
+                container.remove(force=True)
+            except (APIError, NotFound) as exc:
+                raise RuntimeAgentServiceError(f"删除容器失败：{exc}", status_code=503) from exc
+        if purge_workspace:
+            try:
+                shutil.rmtree(self._instance_workspace(instance_id), ignore_errors=True)
+            except RuntimeAgentServiceError:
+                pass
+
+    def vnc_target(self, instance_id: str) -> tuple[str, int]:
+        container = self._container(instance_id)
+        if (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless":
+            raise RuntimeAgentServiceError("无头实例没有桌面", status_code=409)
+        if container.status != "running":
+            raise RuntimeAgentServiceError("运行容器未启动", status_code=409)
+        return self._vnc_host(instance_id), settings.runtime_vnc_port
+
+
+_service: RuntimeAgentService | None = None
+
+
+def get_service() -> RuntimeAgentService:
+    global _service
+    if _service is None:
+        _service = RuntimeAgentService()
+    return _service

@@ -1,0 +1,439 @@
+"""会话 / 实例生命周期服务（批 2）。
+
+职责：
+- 创建会话：配额校验 → 会话 + 工作区 + 实例（queued）→ 由调度器派发给 Agent；
+- 启停 / 重启 / 释放；
+- 访问入口：签发一次性票据并生成 VNC URL；
+- 日志读取（代理 Agent）。
+
+批 2 的创建入口是管理端内部接口；批 3 会加业务平台 API（`/api/v1/sessions`，RS256 验签）。
+阶段 1 按「一个会话一个实例」使用，但模型本身支持一个会话多实例。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import (
+    Image,
+    ImageVersion,
+    Instance,
+    ResourceProfile,
+    RuntimeNode,
+    Session as SessionRow,
+    Workspace,
+)
+from .runtime_agent_client import (
+    RuntimeAgentError,
+    delete_instance as agent_delete_instance,
+    read_logs as agent_read_logs,
+    restart_instance as agent_restart_instance,
+    start_instance as agent_start_instance,
+    stop_instance as agent_stop_instance,
+)
+from .runtime_events import record_event
+from .runtime_nodes import allocate as allocate_node, release as release_node
+from .runtime_quota import actor_key, reserve
+from .runtime_security import build_vnc_url, sign_access_token
+
+ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
+TERMINAL_STATUSES = ("stopped", "failed", "expired", "deleted")
+SERVICE_ACTOR = "local"
+
+
+class SessionError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# 编号生成（事务内 advisory lock 串行化）
+# ---------------------------------------------------------------------------
+
+
+def _next_session_no(db: Session, now: datetime) -> str:
+    day = now.strftime("%Y%m%d")
+    prefix = f"S{day}-"
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"session_no:{day}"})
+    latest = db.scalar(
+        select(func.max(SessionRow.session_no)).where(SessionRow.session_no.like(f"{prefix}%"))
+    )
+    seq = int(str(latest)[len(prefix):]) + 1 if latest else 1
+    return f"{prefix}{seq:04d}"
+
+
+def _next_instance_no(db: Session) -> str:
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": "instance_no"})
+    latest = db.scalar(select(func.max(Instance.instance_no)).where(Instance.instance_no.like("uc-i-%")))
+    seq = int(str(latest).rsplit("-", 1)[-1]) + 1 if latest else 1
+    return f"uc-i-{seq:04d}"
+
+
+def _next_workspace_no(db: Session, now: datetime) -> str:
+    day = now.strftime("%Y%m%d")
+    prefix = f"ws_{day}_"
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"workspace_no:{day}"})
+    latest = db.scalar(
+        select(func.max(Workspace.workspace_no)).where(Workspace.workspace_no.like(f"{prefix}%"))
+    )
+    seq = int(str(latest)[len(prefix):]) + 1 if latest else 1
+    return f"{prefix}{seq:04d}"
+
+
+# ---------------------------------------------------------------------------
+# 查询辅助
+# ---------------------------------------------------------------------------
+
+
+def get_session_row(db: Session, session_no: str) -> SessionRow:
+    row = db.scalar(
+        select(SessionRow).where(SessionRow.session_no == session_no, SessionRow.deleted_at.is_(None))
+    )
+    if row is None:
+        raise SessionError("会话不存在", status_code=404)
+    return row
+
+
+def session_instances(db: Session, session: SessionRow) -> list[Instance]:
+    return list(
+        db.scalars(
+            select(Instance)
+            .where(Instance.session_id == session.id, Instance.deleted_at.is_(None))
+            .order_by(Instance.created_at.asc())
+        ).all()
+    )
+
+
+def _pick_instance(db: Session, session: SessionRow, instance_no: str | None) -> Instance:
+    rows = session_instances(db, session)
+    if instance_no:
+        for row in rows:
+            if row.instance_no == instance_no:
+                return row
+        raise SessionError("实例不存在", status_code=404)
+    if not rows:
+        raise SessionError("会话下没有实例", status_code=404)
+    return rows[0]
+
+
+def _agent_endpoint(db: Session, instance: Instance) -> str | None:
+    """多节点时按 instance.node_id 找 Agent 地址；单机/遗留实例用默认地址。"""
+    if not settings.runtime_multi_node or instance.node_id is None:
+        return None
+    node = db.get(RuntimeNode, instance.node_id)
+    return node.endpoint if node is not None else None
+
+
+def _release_allocation(db: Session, instance: Instance) -> None:
+    """只归还节点分配账，保留 node_id（停止后仍可原节点启动）。"""
+    if instance.node_id is None:
+        return
+    release_node(
+        db,
+        instance.node_id,
+        int(instance.cpu_request or instance.cpu),
+        int(instance.memory_mb_request or instance.memory_mb),
+    )
+
+
+def _release_instance_node(db: Session, instance: Instance) -> None:
+    """归还节点分配账并解除节点归属（删除/取消时调用）。"""
+    _release_allocation(db, instance)
+    instance.node_id = None
+
+
+# ---------------------------------------------------------------------------
+# 创建
+# ---------------------------------------------------------------------------
+
+
+def create_session(
+    db: Session,
+    *,
+    name: str,
+    external_user_id: str,
+    image_version_id: uuid.UUID,
+    resource_profile_id: uuid.UUID | None = None,
+    template_code: str | None = None,
+    external_ref: dict | None = None,
+    runtime_class: str = "interactive_desktop",
+    cpu: int | None = None,
+    memory_mb: int | None = None,
+    ttl_minutes: int | None = None,
+    actor: str = SERVICE_ACTOR,
+) -> tuple[SessionRow, list[Instance]]:
+    """创建会话 + 工作区 + 实例（queued）。调用方负责提交事务。"""
+    now = _now()
+    actor_id = actor_key(external_user_id)
+    if not str(external_user_id or "").strip():
+        raise SessionError("external_user_id 不能为空", status_code=422)
+
+    # 1) 配额预留（同一 actor 并发创建用 advisory lock 串行化；不足则 403）
+    reserve(db, actor_id, runtime_class)
+
+    # 2) 镜像版本必须存在且已发布
+    version = db.get(ImageVersion, image_version_id)
+    if version is None or version.status != "published":
+        raise SessionError("镜像版本不存在或未发布", status_code=422)
+    image = db.get(Image, version.image_id)
+    if image is None or image.deleted_at is not None or image.status != "published":
+        raise SessionError("镜像未发布或已删除", status_code=422)
+
+    # 3) 规格：显式覆盖 > 资源规格 > 系统默认
+    profile = None
+    if resource_profile_id is not None:
+        profile = db.get(ResourceProfile, resource_profile_id)
+        if profile is None or profile.deleted_at is not None or not profile.enabled:
+            raise SessionError("资源规格不存在或未启用", status_code=422)
+    default_cpu = settings.runtime_headless_cpu if runtime_class == "headless" else settings.runtime_cpu
+    default_mem = settings.runtime_headless_memory_mb if runtime_class == "headless" else settings.runtime_memory_mb
+    resolved_cpu = int(cpu or (profile.cpu if profile else default_cpu))
+    resolved_mem = int(memory_mb or (profile.memory_mb if profile else default_mem))
+    if resolved_cpu < 1 or resolved_mem < 1024:
+        raise SessionError("规格不合法", status_code=422)
+
+    # 4) TTL：默认 / 上限
+    ttl = int(ttl_minutes or settings.runtime_default_ttl_minutes)
+    ttl = max(5, min(ttl, settings.runtime_max_ttl_minutes))
+    expires_at = now + timedelta(minutes=ttl)
+
+    # 5) 会话 / 工作区 / 实例
+    session = SessionRow(
+        id=uuid.uuid4(),
+        session_no=_next_session_no(db, now),
+        name=(name or "环境会话").strip()[:200],
+        external_user_id=actor_id,
+        external_ref=external_ref or {},
+        template_code=(template_code or "").strip() or None,
+        status="pending",
+        ttl_seconds=ttl * 60,
+        expires_at=expires_at,
+        created_by=actor_key(actor),
+    )
+    db.add(session)
+    db.flush()
+
+    workspace_no = _next_workspace_no(db, now)
+    workspace = Workspace(
+        id=uuid.uuid4(),
+        workspace_no=workspace_no,
+        session_id=session.id,
+        storage_key=f"workspaces/{workspace_no}",
+        status="active",
+    )
+    db.add(workspace)
+    db.flush()
+
+    instance = Instance(
+        id=uuid.uuid4(),
+        instance_no=_next_instance_no(db),
+        session_id=session.id,
+        name=session.name,
+        runtime_type="docker",
+        image_version_id=version.id,
+        image_ref=version.image_ref,
+        cpu=resolved_cpu,
+        memory_mb=resolved_mem,
+        cpu_request=resolved_cpu,
+        memory_mb_request=resolved_mem,
+        runtime_class=runtime_class,
+        quota_units=1,
+        workspace_id=workspace.id,
+        status="queued",
+        queued_at=now,
+        ttl_seconds=ttl * 60,
+        expires_at=expires_at,
+    )
+    db.add(instance)
+    db.flush()
+
+    record_event(
+        db,
+        instance.id,
+        "create",
+        {
+            "session_no": session.session_no,
+            "instance_no": instance.instance_no,
+            "image_version_id": str(version.id),
+            "cpu": resolved_cpu,
+            "memory_mb": resolved_mem,
+            "runtime_class": runtime_class,
+        },
+        actor=actor_id,
+    )
+    return session, [instance]
+
+
+# ---------------------------------------------------------------------------
+# 启停 / 重启 / 释放
+# ---------------------------------------------------------------------------
+
+
+def stop_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+    session = get_session_row(db, session_no)
+    now = _now()
+    for instance in session_instances(db, session):
+        if instance.status in ("stopping", "stopped", "failed", "expired"):
+            continue
+        if instance.status in ("queued", "scheduling", "creating"):
+            # 还没被 Agent 接管：直接取消，释放节点分配
+            _release_instance_node(db, instance)
+            instance.status = "stopped"
+            instance.stopped_at = now
+            record_event(db, instance.id, "stop", {"stage": "cancelled"}, actor=actor)
+            continue
+        try:
+            agent_stop_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
+        except RuntimeAgentError as exc:
+            instance.last_error = str(exc)[:2000]
+            db.commit()
+            raise SessionError(str(exc), status_code=exc.status_code) from exc
+        _release_allocation(db, instance)
+        instance.status = "stopped"
+        instance.stopped_at = now
+        record_event(db, instance.id, "stop", actor=actor)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+    session = get_session_row(db, session_no)
+    now = _now()
+    for instance in session_instances(db, session):
+        if instance.status in ("running", "starting"):
+            continue
+        if instance.status not in ("stopped", "failed"):
+            continue
+        if instance.node_id is None:
+            raise SessionError("实例没有可用节点，请重新申请环境", status_code=409)
+        request_cpu = int(instance.cpu_request or instance.cpu)
+        request_mem = int(instance.memory_mb_request or instance.memory_mb)
+        if not allocate_node(db, instance.node_id, request_cpu, request_mem):
+            raise SessionError("节点容量不足，无法启动", status_code=409)
+        try:
+            agent_start_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
+        except RuntimeAgentError as exc:
+            release_node(db, instance.node_id, request_cpu, request_mem)
+            instance.last_error = str(exc)[:2000]
+            db.commit()
+            raise SessionError(str(exc), status_code=exc.status_code) from exc
+        instance.status = "running"
+        instance.started_at = now
+        instance.last_error = None
+        record_event(db, instance.id, "start", actor=actor)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def restart_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+    session = get_session_row(db, session_no)
+    for instance in session_instances(db, session):
+        if instance.status not in ("running", "starting"):
+            continue
+        try:
+            agent_restart_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
+        except RuntimeAgentError as exc:
+            instance.last_error = str(exc)[:2000]
+            db.commit()
+            raise SessionError(str(exc), status_code=exc.status_code) from exc
+        record_event(db, instance.id, "restart", actor=actor)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def delete_session(
+    db: Session, session_no: str, *, purge_workspace: bool = False, actor: str = SERVICE_ACTOR
+) -> None:
+    session = get_session_row(db, session_no)
+    now = _now()
+    for instance in session_instances(db, session):
+        if instance.status not in ("queued", "scheduling"):
+            try:
+                agent_delete_instance(
+                    str(instance.id),
+                    endpoint=_agent_endpoint(db, instance),
+                    purge_workspace=purge_workspace,
+                )
+            except RuntimeAgentError as exc:
+                raise SessionError(str(exc), status_code=exc.status_code) from exc
+        _release_instance_node(db, instance)
+        instance.status = "deleted"
+        instance.stopped_at = now
+        instance.deleted_at = now
+        record_event(db, instance.id, "delete", {"purge_workspace": purge_workspace}, actor=actor)
+    if purge_workspace:
+        workspace = db.scalar(select(Workspace).where(Workspace.session_id == session.id))
+        if workspace is not None and workspace.deleted_at is None:
+            workspace.status = "deleted"
+            workspace.deleted_at = now
+    session.status = "closed"
+    session.closed_at = now
+    session.closed_reason = "deleted"
+    db.commit()
+
+
+# ---------------------------------------------------------------------------
+# 访问入口 / 日志
+# ---------------------------------------------------------------------------
+
+
+def issue_access(
+    db: Session, session_no: str, *, instance_no: str | None = None
+) -> dict[str, object]:
+    """签发一次性桌面访问票据，返回 VNC URL。"""
+    session = get_session_row(db, session_no)
+    instance = _pick_instance(db, session, instance_no)
+    if instance.status != "running":
+        raise SessionError("实例未在运行，无法访问", status_code=409)
+    if instance.runtime_class == "headless":
+        raise SessionError("无头实例没有桌面入口", status_code=409)
+    node_name = None
+    if settings.runtime_multi_node and instance.node_id is not None:
+        node = db.get(RuntimeNode, instance.node_id)
+        node_name = node.name if node is not None else None
+    token = sign_access_token(
+        instance.id,
+        settings.runtime_access_secret,
+        ttl_seconds=settings.runtime_access_ttl_seconds,
+        subject=session.external_user_id,
+    )
+    now = _now()
+    return {
+        "session_no": session.session_no,
+        "instance_no": instance.instance_no,
+        "kind": "desktop",
+        "url": build_vnc_url(instance.id, token, node_name),
+        "expires_at": now + timedelta(seconds=settings.runtime_access_ttl_seconds),
+    }
+
+
+def instance_logs(
+    db: Session, session_no: str, *, instance_no: str | None = None, tail: int = 200
+) -> dict[str, object]:
+    session = get_session_row(db, session_no)
+    instance = _pick_instance(db, session, instance_no)
+    try:
+        payload = agent_read_logs(str(instance.id), tail=tail, endpoint=_agent_endpoint(db, instance))
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+    return {
+        "session_no": session.session_no,
+        "instance_no": instance.instance_no,
+        "exists": bool(payload.get("exists", False)),
+        "content": payload.get("content", ""),
+        "size": int(payload.get("size") or 0),
+        "truncated": bool(payload.get("truncated", False)),
+    }

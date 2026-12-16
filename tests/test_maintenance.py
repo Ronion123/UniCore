@@ -60,7 +60,7 @@ def _instance(**overrides):
 def test_reap_expired_marks_expired_and_deletes_agent_container(monkeypatch):
     instance = _instance()
     called = []
-    monkeypatch.setattr(maintenance, "agent_delete_session", lambda sid, **_: called.append(sid))
+    monkeypatch.setattr(maintenance, "agent_delete_instance", lambda sid, **_: called.append(sid))
     db = _FakeDb([instance])
     result = maintenance.reap_expired(db)
     assert result["expired"] == 1
@@ -77,7 +77,7 @@ def test_reap_expired_records_agent_failure_but_still_expires(monkeypatch):
     def fail(_sid, **_):
         raise maintenance.RuntimeAgentError("down", status_code=503)
 
-    monkeypatch.setattr(maintenance, "agent_delete_session", fail)
+    monkeypatch.setattr(maintenance, "agent_delete_instance", fail)
     result = maintenance.reap_expired(db)
     assert result["expired"] == 1
     assert instance.status == "expired"
@@ -90,11 +90,11 @@ def test_reconcile_updates_missing_and_stopped_instances(monkeypatch):
     db = _FakeDb([missing, stopped])
     monkeypatch.setattr(
         maintenance,
-        "agent_list_sessions",
-        lambda **_: [{"session_id": str(stopped.id), "container_name": "uc-abc", "status": "stopped"}],
+        "agent_list_instances",
+        lambda **_: [{"instance_id": str(stopped.id), "container_name": "uc-abc", "status": "stopped"}],
     )
     removed = []
-    monkeypatch.setattr(maintenance, "agent_delete_session", lambda sid, **_: removed.append(sid))
+    monkeypatch.setattr(maintenance, "agent_delete_instance", lambda sid, **_: removed.append(sid))
     result = maintenance.reconcile(db)
     assert missing.status == "failed"
     assert stopped.status == "stopped"
@@ -110,11 +110,11 @@ def test_reconcile_removes_orphan_agent_container(monkeypatch):
     orphan_id = str(uuid.uuid4())
     monkeypatch.setattr(
         maintenance,
-        "agent_list_sessions",
-        lambda **_: [{"session_id": orphan_id, "container_name": "uc-orphan", "status": "running"}],
+        "agent_list_instances",
+        lambda **_: [{"instance_id": orphan_id, "container_name": "uc-orphan", "status": "running"}],
     )
     removed = []
-    monkeypatch.setattr(maintenance, "agent_delete_session", lambda sid, **_: removed.append(sid))
+    monkeypatch.setattr(maintenance, "agent_delete_instance", lambda sid, **_: removed.append(sid))
     result = maintenance.reconcile(db)
     assert result["orphans_removed"] == 1
     assert removed == [orphan_id]
@@ -126,11 +126,11 @@ def test_reconcile_keeps_container_owned_by_another_node(monkeypatch):
     db.get = lambda _model, _row_id: owned
     monkeypatch.setattr(
         maintenance,
-        "agent_list_sessions",
-        lambda **_: [{"session_id": str(owned.id), "container_name": "uc-owned", "status": "running"}],
+        "agent_list_instances",
+        lambda **_: [{"instance_id": str(owned.id), "container_name": "uc-owned", "status": "running"}],
     )
     removed = []
-    monkeypatch.setattr(maintenance, "agent_delete_session", lambda sid, **_: removed.append(sid))
+    monkeypatch.setattr(maintenance, "agent_delete_instance", lambda sid, **_: removed.append(sid))
     result = maintenance.reconcile(db)
     assert result["orphans_removed"] == 0
     assert removed == []
@@ -140,7 +140,7 @@ def test_reconcile_agent_unavailable_is_a_noop(monkeypatch):
     def unavailable(**_) -> list:
         raise maintenance.RuntimeAgentError("down", status_code=503)
 
-    monkeypatch.setattr(maintenance, "agent_list_sessions", unavailable)
+    monkeypatch.setattr(maintenance, "agent_list_instances", unavailable)
     db = _FakeDb([])
     result = maintenance.reconcile(db)
     assert result["errors"]
@@ -201,7 +201,7 @@ def test_reconcile_multi_node_queries_each_node(monkeypatch):
         calls.append(endpoint)
         return []
 
-    monkeypatch.setattr(maintenance, "agent_list_sessions", fake_list)
+    monkeypatch.setattr(maintenance, "agent_list_instances", fake_list)
     result = maintenance.reconcile(db)
     assert calls == [node.endpoint]
     assert result["checked"] == 0

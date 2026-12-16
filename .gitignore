@@ -76,3 +76,4 @@ prototype/.taste-skill/
 
 # 原型依赖设计 kit（来自 design-taste-frontend 技能包），按需拷贝，不入库
 prototype/assets/
+pytest-of-*/

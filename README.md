@@ -10,17 +10,17 @@
 
 ## 当前状态
 
-**A① 批 1 已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
+**A① 批 1 + 批 2 已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
 （决策见 [ADR-0004](<./docs/adr/0004-容器资源管理以搬出方式落地.md>)，实施记录见
-[design 0008](<./docs/design/0008-批1抽取实施记录.md>)）。
+[design 0008](<./docs/design/0008-批1抽取实施记录.md>)、[design 0009](<./docs/design/0009-批2抽取实施记录.md>)）。
 
 | 项 | 状态 |
 |---|---|
 | 需求与分阶段基线 | **v1.5** |
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
-| 代码 | **批 1 完成**：`app/` 控制面 18 文件 2,706 行；`db/init` 9 张表；测试 48 通过 |
+| 代码 | **批 1 + 批 2 完成**：`app/` 24 文件 5,048 行（控制面 + Node Agent）；9 张表；测试 **60 通过**；E2E 27/27 |
 | 控制台原型 | 3 份 HTML 原型已定稿（`prototype/`） |
-| 批 2（Agent + 工作区 + 会话创建） | 待开始 |
+| 批 3（模板层 + 平台 API + 回调 + 管理端登录） | 待开始 |
 
 ---
 
@@ -79,10 +79,12 @@
 
 ```
 app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform）
-  routers/     管理端目录 API + 节点 API
+  runtime_agent/  Node Agent（独立进程：容器生命周期/文件/VNC 反代/心跳）
+  routers/     管理端目录 API + 会话 API + 节点 API
 db/init/       编号 SQL 迁移（001_init.sql：9 张表）
-tests/         pytest（批 1：48 用例）
-deploy/        docker-compose（PG16 + API）
+tests/         pytest（60 用例）
+scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
+deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）
 docs/          adr / design / contracts / runbooks
 prototype/     控制台原型（3 份 HTML）+ 调研 + 决策单
 ```
@@ -120,4 +122,14 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 健康检查：`GET /healthz`。接口文档：`/docs`（管理端 `/api/admin/v1/runtime/*`，节点 `/api/v1/runtime/nodes/*`）。
 
-批 2 才开始搬 Node Agent；批 1 不含容器创建。
+批 2 已包含 Node Agent 与会话生命周期：管理端建会话 → 调度器派发 → Agent 创建容器 →
+`/access` 签发桌面票据 → `/logs` 读日志 → stop/start/restart/delete。
+
+端到端冒烟（需 Docker 内的 PG16）：
+
+```bash
+docker run --rm -d --name unicore-pg-e2e -e POSTGRES_USER=unicore -e POSTGRES_PASSWORD=unicore \
+  -e POSTGRES_DB=unicore -p 55432:5432 postgres:16-alpine
+UNICORE_PYTHON=<python> python scripts/e2e_batch2.py
+docker rm -f unicore-pg-e2e
+```

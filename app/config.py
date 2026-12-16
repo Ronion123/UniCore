@@ -33,6 +33,12 @@ class Settings(BaseSettings):
 
     # 节点 Agent 侧容器运行参数
     runtime_network: str = "unicore-runtime"
+    # 运行网络是否禁止出网（sim 原实现为 internal=True；UniCore 默认允许出网，按需开启）
+    runtime_network_internal: bool = False
+    # 允许运行的镜像清单（逗号分隔）；留空表示只校验「本地存在」
+    runtime_allowed_images: str = ""
+    # 节点默认镜像（用于资源面板展示 / 状态检查），留空则不检查
+    runtime_default_image: str = ""
     runtime_data_dir: str = ".tmp/runtime-data"
     runtime_host_data_dir: str = ""
     runtime_vnc_port: int = 6901
