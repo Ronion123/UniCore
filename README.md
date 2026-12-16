@@ -18,11 +18,11 @@
 |---|---|
 | 需求与分阶段基线 | **v1.5** |
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
-| 代码 | **批 1–3 后端完成**：`app/` 30 文件 7,437 行；17 张表；测试 **72 通过**；E2E 批 2 27/27、批 3 37/37 |
+| 代码 | **批 1–3 + 控制台接线完成**：`app/` 31 文件 7,665 行；17 张表；测试 **74 通过**；E2E 批 2 27/27、批 3 37/37、控制台 18/18 |
 | 模板 / 平台接入 / 回调 | 已完成（模板层、RS256 开放 API、平台配额、幂等、webhook） |
+| 控制台接真实 API | **已完成**：`prototype/console-live.html`（总览/实例/模板/镜像/平台/节点/审计；新建会话、启停、日志、桌面入口） |
 | 管理端登录 | **暂缓**（按产品要求）；管理端仍用共享 `X-UniCore-Admin-Token` |
-| 控制台接真实 API | **未开始**（原型仍为静态 HTML） |
-| 控制台原型 | 3 份 HTML 原型已定稿（`prototype/`） |
+| 设计原型 | 3 份 HTML 原型已定稿（`prototype/`）；`console.html` 为静态样例，实时版为 `console-live.html` |
 
 ---
 
@@ -82,9 +82,9 @@
 ```
 app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform）
   runtime_agent/  Node Agent（独立进程：容器生命周期/文件/VNC 反代/心跳）
-  routers/     管理端 API（目录/模板/平台/会话）+ 平台开放 API + 节点 API
+  routers/     管理端 API（目录/模板/平台/会话/控制台聚合）+ 平台开放 API + 节点 API
 db/init/       编号 SQL 迁移（001_init.sql 9 表；002_batch3.sql 模板层/平台/回调 8 表）
-tests/         pytest（72 用例）
+tests/         pytest（74 用例）
 scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
 deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）
 docs/          adr / design / contracts / runbooks
@@ -125,7 +125,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 健康检查：`GET /healthz`。接口文档：`/docs`（管理端 `/api/admin/v1/runtime/*`，业务平台 `/api/v1/*`，节点 `/api/v1/runtime/nodes/*`）。
 
 已具备：Node Agent 与会话生命周期（建会话 → 调度派发 → 容器 → 桌面票据 → 日志 → 启停/释放）、
-模板层（code + 发布版本 + 授权）、平台接入（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）。
+模板层（code + 发布版本 + 授权）、平台接入（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）、
+实时控制台（`prototype/console-live.html`，管理端 token 进入；登录功能暂缓）。
+
+控制台本地打开方式见 [docs/runbooks/003-本地启动演示栈.md](<./docs/runbooks/003-本地启动演示栈.md>)。
 
 端到端冒烟（需 Docker 内的 PG16）：
 

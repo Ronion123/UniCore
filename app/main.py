@@ -5,9 +5,10 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import catalog, nodes, openapi_platform, platforms, sessions, templates
+from .routers import catalog, console, nodes, openapi_platform, platforms, sessions, templates
 from .runtime_maintenance import maintenance_loop
 from .runtime_scheduler import scheduler_worker
 from .runtime_webhooks import webhook_loop
@@ -39,9 +40,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_origins = [item.strip() for item in settings.cors_allow_origins.split(",") if item.strip()]
+if _origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-Id"],
+    )
+
 # 管理端：/api/admin/v1/runtime/*
 app.include_router(catalog.router, prefix=settings.admin_prefix)
 app.include_router(templates.router, prefix=settings.admin_prefix)
+app.include_router(console.router, prefix=settings.admin_prefix)
 app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)
 # 节点侧：/api/v1/runtime/nodes/*（与 Agent 的 RUNTIME_CONTROL_URL 对齐）

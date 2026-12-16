@@ -87,6 +87,10 @@ class Settings(BaseSettings):
 
     # 浏览器可见路径前缀（反代场景，如 /unicore）；空表示根路径
     public_base: str = ""
+    # 控制台静态页的来源（CORS）；本地演示默认放开
+    cors_allow_origins: str = "*"
+    # 单机演示：控制台把相对桌面 URL 拼到该地址上（生产配网关时留空）
+    console_agent_base: str = ""
 
     # ---- 业务平台开放 API（批 3）----
     platform_api_enabled: bool = True

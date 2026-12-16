@@ -5,7 +5,8 @@
 | 文件 | 是什么 | 打开方式 |
 |---|---|---|
 | **`index.html`** | 产品页：hero 直接放真实控制台窗口，后面是 app-frame 分屏、双运行时、三层对象、架构与边界 | 直接双击或任意静态服务 |
-| **`console.html`** | **可点的控制台原型**：7 个模块切换、实例表分容器/虚拟机、实例详情四个页签、全宽终端、删除需输名字、新建三步向导 | 同上 |
+| **`console-live.html`** | **接真实 API 的控制台**：总览 / 实例（详情含日志、桌面入口）/ 模板 / 镜像 / 平台接入 / 节点 / 审计；可新建会话、启停/重启/释放、读日志、开桌面 | 见下方「实时控制台」 |
+| **`console.html`** | **静态设计原型**：7 个模块切换、实例表分容器/虚拟机、实例详情四个页签、全宽终端、删除需输名字、新建三步向导（数据是示例值） | 同上 |
 | **`architecture.html`** | 六张图纸：分层架构、双运行时适配、创建时序、对象生命周期、调度决策、产品边界 | 同上 |
 | `RESEARCH.md` | 调研记录：六个产品的信息架构对照、借鉴与避免 | 阅读 |
 
@@ -20,7 +21,36 @@ $skill = "C:\Users\EDY\.dsh\skills\design-taste-frontend"
 Copy-Item "$skill\assets" "D:\hy_project\UniCore\prototype\" -Recurse -Force
 ```
 
-`console.html` 与 `architecture.html` 不依赖 kit（只用 `console.css` 与内联样式），没有 assets 也能打开。
+`console.html`、`console-live.html` 与 `architecture.html` 不依赖 kit（只用 `console.css` 与内联样式），没有 assets 也能打开。
+
+---
+
+## 实时控制台（`console-live.html`）
+
+登录功能暂缓，先用**管理端 token** 进入（本地演示 `RUNTIME_ADMIN_TOKEN=unicore-demo-admin-token`）。
+
+```powershell
+# 1) 起后端（见 docs/runbooks/003）
+# 2) 起静态服务
+python -m http.server 18080 --bind 127.0.0.1 --directory prototype
+```
+
+打开：<http://127.0.0.1:18080/console-live.html>
+
+页面会把 API 默认指向 `http://<当前主机>:18000`；也可用参数覆盖：
+
+```
+console-live.html?api=http://127.0.0.1:18000&token=<admin-token>
+```
+
+支持的深链参数：`view=overview|instances|detail|templates|images|platforms|nodes|events`、
+`session=S20261216-0001&instance=uc-i-0001`、`tab=info|desktop|logs`、`modal=new`。
+桌面入口由 Agent 反代提供：单机演示时控制面 `CONSOLE_AGENT_BASE=http://127.0.0.1:18100` 会把相对 URL 拼成绝对地址；接网关后留空即可。
+
+**界面里能做的**：总览指标/队列/事件、实例筛选、新建会话（按模板）、实例详情（概览/桌面/日志）、启停/重启/释放（释放需输入实例号）、模板与镜像版本的发布/停用、平台与配额查看、审计。
+**仍在 Swagger / 管理端 API 的**：创建模板/发布版本/授权、注册平台/登记公钥/设配额、登记镜像/新增版本——界面表单待补。
+
+交互级回归：`node scripts/e2e_console.mjs`（Chrome CDP，无 npm 依赖）。
 
 
 ---

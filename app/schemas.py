@@ -205,7 +205,8 @@ class SessionCreateIn(BaseModel):
     template_code: str | None = Field(default=None, max_length=120)
     image_version_id: uuid.UUID | None = None
     resource_profile_id: uuid.UUID | None = None
-    runtime_class: Literal["interactive_desktop", "headless", "batch"] = "interactive_desktop"
+    # 缺省 None：按模板 release 的 runtime_class 走；两者都没给才落 interactive_desktop
+    runtime_class: Literal["interactive_desktop", "headless", "batch"] | None = None
     cpu: int | None = Field(default=None, ge=1, le=16)
     memory_mb: int | None = Field(default=None, ge=1024, le=32768)
     ttl_minutes: int | None = Field(default=None, ge=5, le=480)
@@ -222,6 +223,7 @@ class InstanceOut(ORM):
     runtime_ref: str | None = None
     node_id: uuid.UUID | None = None
     workspace_id: uuid.UUID | None = None
+    created_at: datetime
     started_at: datetime | None = None
     stopped_at: datetime | None = None
     expires_at: datetime | None = None

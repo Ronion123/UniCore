@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UniCore 控制台 · 实时</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="console.css">
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f4f4f4; --p-ink: #111111; --p-muted: #5c5c5c;
+  --p-accent: #1a4be0; --p-accent-ink: #ffffff;
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-text: "Outfit", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+html, body { height: 100%; margin: 0; }
+body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; background: #fff; }
+.live-top {
+  display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 16px;
+  border-bottom: 1px solid var(--uc-line); font-size: 12.5px; background: #fff; flex: 0 0 auto;
+}
+.live-top b { font-weight: 500; }
+.live-top .uc-spacer { flex: 1; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--uc-ok); display: inline-block; }
+.live-dot.off { background: var(--uc-bad); }
+.live-shell { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+.live-page .uc-nav { cursor: pointer; }
+.live-page .uc-table tbody tr { cursor: pointer; }
+.live-page .uc-table tbody tr.is-static { cursor: default; }
+.live-page .uc-table td.act { cursor: default; }
+.live-page .uc-btn { cursor: pointer; }
+.live-page .uc-btn:disabled { cursor: not-allowed; }
+.live-mono { font-family: var(--font-mono); font-size: 11.5px; color: var(--uc-muted); }
+.live-err {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 11px;
+  font-size: 12.5px; color: var(--uc-bad); background: var(--uc-bad-bg); border: 1px solid rgba(180, 35, 24, .28); border-radius: 8px;
+}
+.live-ok { color: var(--uc-ok); background: var(--uc-ok-bg); border-color: rgba(15, 122, 77, .28); }
+.live-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.live-seg { display: inline-flex; gap: 2px; padding: 2px; background: rgba(17, 17, 17, .05); border-radius: 8px; }
+.live-seg button {
+  height: 26px; padding: 0 10px; font: inherit; font-size: 12px; color: var(--uc-muted);
+  background: transparent; border: 0; border-radius: 6px; cursor: pointer;
+}
+.live-seg button.is-on { background: #fff; color: var(--uc-ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.live-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.live-card { padding: 12px 13px; border: 1px solid var(--uc-line); border-radius: 10px; background: #fff; }
+.live-card .k { font-size: 11.5px; color: var(--uc-muted); }
+.live-card .v { margin-top: 4px; font-size: 22px; font-weight: 500; letter-spacing: -.02em; line-height: 1.1; }
+.live-card .s { margin-top: 4px; font-family: var(--font-mono); font-size: 10.5px; color: var(--uc-muted); }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.live-stack { display: grid; gap: 14px; }
+.live-back { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; margin-bottom: 10px; font: inherit; font-size: 12.5px; color: var(--uc-muted); background: transparent; border: 1px solid var(--uc-line); border-radius: 7px; cursor: pointer; }
+.live-back:hover { color: var(--uc-ink); background: var(--uc-surface); }
+.live-row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+.live-url { margin-top: 8px; padding: 7px 9px; font-family: var(--font-mono); font-size: 11px; color: var(--uc-muted); background: var(--uc-surface); border-radius: 7px; word-break: break-all; }
+.live-log { max-height: 360px; }
+.live-log .uc-term__body { max-height: 300px; }
+.live-page [hidden] { display: none !important; }
+.live-modal { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: rgba(17, 17, 17, .38); }
+.uc-dialog select { width: 100%; height: 32px; padding: 0 8px; font: inherit; font-size: 12.5px; color: var(--uc-ink); background: var(--uc-bg); border: 1px solid var(--uc-line); border-radius: 7px; }
+.live-gate { width: min(420px, 100%); padding: 20px; background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.22); }
+.live-gate h2 { margin: 0 0 6px; font-size: 17px; font-weight: 500; }
+.live-gate p { margin: 0 0 12px; font-size: 12.5px; color: var(--uc-muted); line-height: 1.5; }
+.live-toast {
+  position: fixed; left: 50%; bottom: 26px; z-index: 60; transform: translateX(-50%);
+  padding: 9px 14px; font-size: 12.5px; color: #fff; background: #111; border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.2); opacity: 0; transition: opacity .18s; pointer-events: none;
+}
+.live-toast.is-on { opacity: 1; }
+.live-toast.is-bad { background: var(--uc-bad); }
+.live-empty-hint { padding: 28px 16px; text-align: center; color: var(--uc-muted); font-size: 12.5px; }
+@media (max-width: 1024px) {
+  .live-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .live-grid { grid-template-columns: minmax(0, 1fr); }
+  .live-page .uc-rail { display: none; }
+  .live-page .uc-shell { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body class="uc live-page">
+
+<header class="live-top">
+  <b>UniCore 控制台</b>
+  <span class="live-mono" id="apiLabel"></span>
+  <span class="uc-spacer"></span>
+  <span class="live-dot" id="connDot" title="连接状态"></span>
+  <span class="live-mono" id="connText">连接中…</span>
+  <button class="uc-btn uc-btn--ghost uc-btn--sm" data-act="refresh" type="button">刷新</button>
+  <button class="uc-btn uc-btn--ghost uc-btn--sm" data-act="logout" type="button">更换 token</button>
+</header>
+
+<div class="uc-shell live-shell">
+  <aside class="uc-rail">
+    <div class="uc-rail__brand"><span class="uc-rail__mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 11V7l3-2 3 2v4M8 11V5l3-2 3 2v6"/></svg></span>UniCore</div>
+    <p class="uc-rail__group">工作台</p>
+    <button class="uc-nav" data-go="overview" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg><span>总览</span></button>
+    <p class="uc-rail__group">运行</p>
+    <button class="uc-nav" data-go="instances" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/></svg><span>实例</span><em id="navInstances"></em></button>
+    <p class="uc-rail__group">环境</p>
+    <button class="uc-nav" data-go="templates" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.2 13.3 5v6L8 13.8 2.7 11V5z"/><path d="M2.7 5 8 7.8 13.3 5M8 7.8v6"/></svg><span>模板</span><em id="navTemplates"></em></button>
+    <button class="uc-nav" data-go="images" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 10.5 6 7l3.2 3.2"/></svg><span>镜像</span><em id="navImages"></em></button>
+    <p class="uc-rail__group">平台</p>
+    <button class="uc-nav" data-go="platforms" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/><path d="M5 5h.01M5 11h.01"/></svg><span>平台接入</span><em id="navPlatforms"></em></button>
+    <button class="uc-nav" data-go="nodes" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="2.5" width="11" height="4" rx="1"/><rect x="2.5" y="9.5" width="11" height="4" rx="1"/></svg><span>节点</span><em id="navNodes"></em></button>
+    <button class="uc-nav" data-go="events" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/></svg><span>审计</span></button>
+    <div class="uc-rail__foot"><b>管理员</b>登录功能暂缓 · 共享 token</div>
+  </aside>
+
+  <div class="uc-main">
+    <div class="uc-bar">
+      <span class="uc-bar__crumb"><i>UniCore</i><i>/</i><b id="crumb">总览</b></span>
+      <span class="uc-spacer"></span>
+      <button class="uc-btn uc-btn--pri uc-btn--sm" data-act="new-session" type="button">新建会话</button>
+    </div>
+    <div class="uc-body" id="view"></div>
+  </div>
+</div>
+
+<!-- 登录门：登录功能暂缓，先用管理端 token -->
+<div class="live-modal" id="gate" hidden>
+  <div class="live-gate">
+    <h2>进入 UniCore 控制台</h2>
+    <p>登录功能暂缓实现。请填入管理端 token（服务端 <code>RUNTIME_ADMIN_TOKEN</code>，本地演示默认 <code>unicore-demo-admin-token</code>）。token 只保存在本机浏览器。</p>
+    <div class="uc-field"><label for="gate-token">管理端 token</label><input id="gate-token" type="password" autocomplete="off" spellcheck="false" placeholder="X-UniCore-Admin-Token"></div>
+    <div class="uc-field"><label for="gate-api">API 地址</label><input id="gate-api" type="text" spellcheck="false"></div>
+    <div class="live-err" id="gate-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn uc-btn--pri" data-act="gate-enter" type="button">进入控制台</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新建会话 -->
+<div class="live-modal" id="new-modal" hidden>
+  <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="new-h">
+    <h3 id="new-h">新建会话</h3>
+    <p>按已发布模板创建；实例进入队列后由调度器派发，通常数秒内就绪。</p>
+    <div class="uc-field"><label for="new-template">模板</label><select id="new-template" style="margin-top:5px"></select></div>
+    <div class="uc-field uc-field--row">
+      <div><label for="new-user">外部用户 ID</label><input id="new-user" type="text" value="student_001" spellcheck="false" style="width:100%;height:32px;padding:0 9px;border:1px solid var(--uc-line);border-radius:7px;font:inherit;font-size:12.5px;margin-top:5px;display:block"></div>
+      <div><label for="new-ttl">TTL（分钟）</label><input id="new-ttl" type="number" min="5" max="480" value="30" style="width:100%;height:32px;padding:0 9px;border:1px solid var(--uc-line);border-radius:7px;font:inherit;font-size:12.5px;margin-top:5px;display:block"></div>
+    </div>
+    <div class="uc-field"><label for="new-name">会话名称（可选）</label><input id="new-name" type="text" placeholder="例如：ROS2 实训" spellcheck="false"></div>
+    <div class="live-err" id="new-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn" data-act="new-cancel" type="button">取消</button>
+      <button class="uc-btn uc-btn--pri" data-act="new-submit" type="button">创建</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除确认 -->
+<div class="live-modal" id="del-modal" hidden>
+  <div class="uc-dialog" role="dialog" aria-modal="true" aria-labelledby="del-h">
+    <h3 id="del-h">释放会话</h3>
+    <p>释放后实例容器会被删除；<b>工作区默认保留</b>（数据不随实例删除）。</p>
+    <ul id="del-info"></ul>
+    <label for="del-input" style="font-size:12px;color:var(--uc-muted)">输入 <code id="del-name"></code> 以确认</label>
+    <input id="del-input" autocomplete="off" spellcheck="false" style="margin-top:6px">
+    <div class="live-err" id="del-err" hidden></div>
+    <div class="uc-dialog__act">
+      <button class="uc-btn" data-act="del-cancel" type="button">取消</button>
+      <button class="uc-btn uc-btn--danger" id="del-ok" disabled type="button">释放会话</button>
+    </div>
+  </div>
+</div>
+
+<div class="live-toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var API = (qs.get('api') || (location.port === '18000' ? location.origin : (location.protocol + '//' + location.hostname + ':18000'))).replace(/\/$/, '');
+  var TOKEN = qs.get('token') || '';
+  if (!TOKEN) { try { TOKEN = localStorage.getItem('unicore_admin_token') || ''; } catch (e) {} }
+
+  var state = {
+    view: 'overview',
+    detail: null,
+    detailTab: 'info',
+    filter: 'all',
+    overview: null,
+    instances: [],
+    templates: [],
+    images: [],
+    platforms: [],
+    nodes: [],
+    events: [],
+    logs: null,
+    accessUrl: null,
+    agentBase: '',
+    loading: false,
+    timer: null
+  };
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var INST_ST = {
+    queued: ['创建中', 'warn'], scheduling: ['创建中', 'warn'], creating: ['创建中', 'warn'], starting: ['创建中', 'warn'],
+    running: ['运行中', 'ok'], stopping: ['停止中', 'warn'], stopped: ['已停止', ''],
+    failed: ['异常', 'bad'], expired: ['已过期', ''], deleted: ['已删除', '']
+  };
+  var SESS_ST = { pending: ['待就绪', 'warn'], active: ['进行中', 'ok'], closed: ['已关闭', ''], expired: ['已过期', ''], failed: ['异常', 'bad'] };
+  var EV_LABEL = { create: '创建会话', schedule: '调度到节点', start: '启动容器', stop: '停止容器', restart: '重启容器', expire: '到期回收', error: '失败', reconcile: '对账', recover: '超时恢复', delete: '释放会话', node_lost: '节点失联' };
+  var TEMPLATE_ST = { draft: ['草稿', ''], published: ['已发布', 'ok'], disabled: ['已停用', ''] };
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
+  }
+  function fmtTime(iso) {
+    if (!iso) return '—';
+    try { var d = new Date(iso); return d.toLocaleString('zh-CN', { hour12: false }); } catch (e) { return iso; }
+  }
+  function chip(text, tone) {
+    return '<span class="uc-st' + (tone ? ' uc-st--' + tone : '') + '">' + esc(text) + '</span>';
+  }
+  function instChip(st) { var m = INST_ST[st] || [st, '']; return chip(m[0], m[1]); }
+  function sessChip(st) { var m = SESS_ST[st] || [st, '']; return chip(m[0], m[1]); }
+  function tplChip(st) { var m = TEMPLATE_ST[st] || [st, '']; return chip(m[0], m[1]); }
+  function toast(msg, bad) {
+    var el = $('#toast'); el.textContent = msg; el.classList.toggle('is-bad', !!bad); el.classList.add('is-on');
+    clearTimeout(toast._t); toast._t = setTimeout(function () { el.classList.remove('is-on'); }, 2600);
+  }
+  function setConn(ok, text) { $('#connDot').classList.toggle('off', !ok); $('#connText').textContent = text; }
+
+  // ---------- API ----------
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { 'X-UniCore-Admin-Token': TOKEN };
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    return fetch(API + path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+      .then(function (res) {
+        if (res.status === 401) {
+          var err = new Error('管理端 token 无效'); err.status = 401; throw err;
+        }
+        if (!res.ok) {
+          return res.json().catch(function () { return {}; }).then(function (j) {
+            var d = j.detail;
+            var msg = typeof d === 'string' ? d : (d && (d.message || d.code)) || ('HTTP ' + res.status);
+            throw new Error(msg);
+          });
+        }
+        if (res.status === 204) return null;
+        return res.json();
+      });
+  }
+
+  // ---------- 视图切换 ----------
+  function show(view) {
+    state.view = view;
+    if (view !== 'detail') state.detail = null;
+    $$('.uc-nav').forEach(function (b) { b.classList.toggle('is-on', b.dataset.go === view || (view === 'detail' && b.dataset.go === 'instances')); });
+    var names = { overview: '总览', instances: '实例', detail: '实例详情', templates: '模板', images: '镜像', platforms: '平台接入', nodes: '节点', events: '审计' };
+    $('#crumb').textContent = names[view] || view;
+    load();
+  }
+
+  function scheduleRefresh() {
+    clearInterval(state.timer);
+    if (state.view === 'overview' || state.view === 'instances' || state.view === 'detail') {
+      state.timer = setInterval(function () {
+        if (document.hidden) return;
+        if ($('#new-modal').hidden === false || $('#del-modal').hidden === false) return;
+        load(true);
+      }, 4000);
+    }
+  }
+
+  function load(silent) {
+    if (state.loading) return;
+    state.loading = true;
+    var p;
+    if (state.view === 'overview') p = loadOverview();
+    else if (state.view === 'instances') p = loadInstances();
+    else if (state.view === 'detail') p = loadDetail();
+    else if (state.view === 'templates') p = loadTemplates();
+    else if (state.view === 'images') p = loadImages();
+    else if (state.view === 'platforms') p = loadPlatforms();
+    else if (state.view === 'nodes') p = loadNodes();
+    else if (state.view === 'events') p = loadEvents();
+    p = (p || Promise.resolve()).then(function () {
+      state.loading = false;
+      setConn(true, '已连接');
+      if (!silent) render();
+    }).catch(function (err) {
+      state.loading = false;
+      setConn(false, '连接失败');
+      if (err && err.status === 401) { showGate('管理端 token 无效或已变更，请重新填写'); return; }
+      if (!silent) { render(); toast(err.message || '加载失败', true); }
+    });
+    return p;
+  }
+
+  function loadOverview() {
+    return api('/api/admin/v1/runtime/overview').then(function (d) {
+      state.overview = d; state.agentBase = d.agent_base || '';
+      $('#navInstances').textContent = d.instances.total || ''; $('#navTemplates').textContent = d.templates.total || '';
+      $('#navImages').textContent = d.images.total || ''; $('#navPlatforms').textContent = d.platforms.total || '';
+      $('#navNodes').textContent = d.nodes.total || '';
+    });
+  }
+  function loadInstances() {
+    return api('/api/admin/v1/runtime/instances').then(function (d) { state.instances = d.items || []; });
+  }
+  function loadDetail() {
+    if (!state.detail) return Promise.resolve();
+    var no = state.detail.session_no;
+    var instNo = state.detail.instance_no;
+    return api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(no)).then(function (s) {
+      state.detail.session = s;
+      state.detail.inst = (s.instances || []).filter(function (i) { return i.instance_no === instNo; })[0] || (s.instances || [])[0] || null;
+      if (state.detailTab === 'logs' && state.logs === null && state.detail.inst) {
+        return api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(no) + '/logs?tail=200&instance_no=' + encodeURIComponent(state.detail.inst.instance_no))
+          .then(function (d) { state.logs = d.content || ''; });
+      }
+    });
+  }
+  function loadTemplates() {
+    return api('/api/admin/v1/runtime/templates').then(function (d) { state.templates = d.items || []; });
+  }
+  function loadImages() {
+    return api('/api/admin/v1/runtime/images').then(function (d) { state.images = d.items || []; });
+  }
+  function loadPlatforms() {
+    return api('/api/admin/v1/runtime/platforms').then(function (d) {
+      var items = d.items || [];
+      return Promise.all(items.map(function (p) {
+        return api('/api/admin/v1/runtime/platforms/' + p.id).then(function (detail) {
+          return { platform: p, detail: detail };
+        }).catch(function () { return { platform: p, detail: null }; });
+      }));
+    }).then(function (rows) { state.platforms = rows; });
+  }
+  function loadNodes() {
+    return api('/api/admin/v1/runtime/nodes').then(function (d) { state.nodes = d.items || []; });
+  }
+  function loadEvents() {
+    return api('/api/admin/v1/runtime/events?limit=100').then(function (d) { state.events = d.items || []; });
+  }
+
+  // ---------- 渲染 ----------
+  function render() {
+    var root = $('#view');
+    if (state.view === 'overview') root.innerHTML = viewOverview();
+    else if (state.view === 'instances') root.innerHTML = viewInstances();
+    else if (state.view === 'detail') root.innerHTML = viewDetail();
+    else if (state.view === 'templates') root.innerHTML = viewTemplates();
+    else if (state.view === 'images') root.innerHTML = viewImages();
+    else if (state.view === 'platforms') root.innerHTML = viewPlatforms();
+    else if (state.view === 'nodes') root.innerHTML = viewNodes();
+    else if (state.view === 'events') root.innerHTML = viewEvents();
+    scheduleRefresh();
+  }
+
+  function viewOverview() {
+    var o = state.overview || { nodes: {}, instances: {}, sessions: {}, templates: {}, images: {}, platforms: {}, queue: [], events: [] };
+    var tiles = '' +
+      '<div class="live-cards">' +
+      card('节点', o.multi_node ? (o.nodes.online + ' / ' + o.nodes.total) : '单机', o.multi_node ? '在线 / 总数' : '直连 Agent · 无注册节点') +
+      card('实例', o.instances.total, '运行 ' + o.instances.running + ' · 创建中 ' + o.instances.creating + ' · 异常 ' + o.instances.failed) +
+      card('会话', o.sessions.total, '活跃 ' + o.sessions.active) +
+      card('模板', o.templates.total, '镜像 ' + o.images.total + ' · 平台 ' + o.platforms.total) +
+      '</div>';
+    var queue = o.queue.length ? o.queue.map(function (q) {
+      return '<div class="uc-task"><b>' + esc(q.session_no) + ' · ' + esc(q.name) + '</b><em>' + esc((INST_ST[q.status] || [q.status])[0]) + '</em>' +
+        '<div class="uc-task__bar"><span class="uc-bar-track"><i style="--w:' + (q.status === 'queued' ? 10 : 55) + '%"></i></span></div></div>';
+    }).join('') : '<div class="live-empty-hint">当前没有排队或创建中的实例</div>';
+    var events = o.events.length ? '<ul class="uc-list">' + o.events.slice(0, 8).map(function (e) {
+      return '<li><time>' + esc(fmtTime(e.created_at).slice(11)) + '</time><span><b>' + esc(EV_LABEL[e.event] || e.event) + '</b> · ' + esc(e.instance_no) + ' · ' + esc(e.session_no) + '</span></li>';
+    }).join('') + '</ul>' : '<div class="live-empty-hint">暂无事件</div>';
+    return '<div class="uc-body--pad">' +
+      '<div class="uc-head"><div><h1>总览</h1><p>实时数据来自控制面（每 4 秒刷新）。单机模式直接连接 Node Agent；多节点模式在「节点」查看注册情况。</p></div></div>' +
+      tiles +
+      '<div class="live-grid">' +
+      '<div class="uc-panel"><div class="uc-panel__hd"><h2>创建队列</h2><span class="uc-meta uc-chip">排队 / 创建中</span></div>' + queue + '</div>' +
+      '<div class="uc-panel"><div class="uc-panel__hd"><h2>最近事件</h2><span class="uc-meta uc-chip">审计</span></div>' + events + '</div>' +
+      '</div></div>';
+  }
+  function card(k, v, s) { return '<div class="live-card"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div><div class="s">' + esc(s) + '</div></div>'; }
+
+  function viewInstances() {
+    var list = state.instances;
+    if (state.filter !== 'all') {
+      list = list.filter(function (i) {
+        if (state.filter === 'active') return ['queued', 'scheduling', 'creating', 'starting', 'running', 'stopping'].indexOf(i.status) >= 0;
+        return i.status === state.filter;
+      });
+    }
+    var seg = [['all', '全部'], ['active', '运行/创建中'], ['running', '运行中'], ['stopped', '已停止'], ['failed', '异常']].map(function (f) {
+      return '<button class="' + (state.filter === f[0] ? 'is-on' : '') + '" data-filter="' + f[0] + '" type="button">' + f[1] + '</button>';
+    }).join('');
+    var rows = list.map(function (i) {
+      return '<tr data-instance="' + esc(i.instance_no) + '" data-session="' + esc(i.session_no) + '">' +
+        '<td><span class="uc-name"><b>' + esc(i.instance_no) + '</b><small>' + esc(i.name) + '</small></span></td>' +
+        '<td>' + instChip(i.status) + '</td>' +
+        '<td><span class="uc-mono">' + esc(i.session_no) + '</span></td>' +
+        '<td>' + esc(i.external_user_id) + '</td>' +
+        '<td><span class="uc-mono">' + esc(i.cpu) + 'C/' + esc(Math.round(i.memory_mb / 1024)) + 'G</span></td>' +
+        '<td><span class="uc-chip uc-chip--rt">' + esc(i.runtime_type) + '</span></td>' +
+        '<td><span class="uc-mono">' + esc(i.node_name || '单机') + '</span></td>' +
+        '<td class="act"><button class="uc-btn uc-btn--sm" data-row-act="open" data-instance="' + esc(i.instance_no) + '" data-session="' + esc(i.session_no) + '" type="button">打开</button></td>' +
+        '</tr>';
+    }).join('');
+    var body = list.length
+      ? '<div class="uc-panel"><table class="uc-table"><thead><tr><th>实例</th><th>状态</th><th>会话</th><th>外部用户</th><th>规格</th><th>运行时</th><th>节点</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div class="uc-panel"><div class="uc-empty"><b>没有符合条件的实例</b><p>点右上角「新建会话」按模板创建一个。</p></div></div>';
+    return '<div class="uc-body--pad">' +
+      '<div class="uc-head"><div><h1>实例</h1><p>容器实例列表（阶段 1 仅 Docker）。点任意行查看详情、日志与桌面入口。</p></div></div>' +
+      '<div class="live-toolbar"><div class="live-seg">' + seg + '</div><span class="uc-spacer"></span><span class="live-mono">共 ' + state.instances.length + ' 个实例</span></div>' +
+      body + '</div>';
+  }
+
+  function viewDetail() {
+    var d = state.detail;
+    if (!d || !d.session || !d.inst) return '<div class="uc-body--pad"><div class="live-empty-hint">加载中…</div></div>';
+    var s = d.session, i = d.inst;
+    var active = ['running', 'starting', 'creating'].indexOf(i.status) >= 0;
+    var tabs = [['info', '概览'], ['desktop', '桌面'], ['logs', '日志']].map(function (t) {
+      return '<button class="uc-tab' + (state.detailTab === t[0] ? ' is-on' : '') + '" data-detail-tab="' + t[0] + '" type="button">' + t[1] + '</button>';
+    }).join('');
+    var body;
+    if (state.detailTab === 'info') {
+      body = '<div class="uc-2col"><div class="uc-panel"><div class="uc-panel__hd"><h2>配置</h2></div><dl class="uc-dl">' +
+        dl('实例', i.instance_no) + dl('名称', i.name) + dl('状态', (INST_ST[i.status] || [i.status])[0]) +
+        dl('运行时', i.runtime_type + ' · ' + i.runtime_class) + dl('规格', i.cpu + ' 核 / ' + i.memory_mb + ' MB') +
+        dl('节点', i.node_id || '单机（直连 Agent）') + dl('会话', s.session_no + ' · ' + (SESS_ST[s.status] || [s.status])[0]) +
+        dl('外部用户', s.external_user_id) + dl('模板', s.template_code || '—') + dl('创建时间', fmtTime(i.created_at)) +
+        dl('启动时间', fmtTime(i.started_at)) + dl('到期时间', fmtTime(s.expires_at)) +
+        (i.last_error ? dl('最近错误', i.last_error) : '') +
+        '</dl></div>' +
+        '<div class="uc-panel"><div class="uc-panel__hd"><h2>操作</h2></div><div style="padding:13px;display:flex;gap:8px;flex-wrap:wrap">' +
+        (active ? '<button class="uc-btn" data-act="stop" data-session="' + esc(s.session_no) + '" type="button">停止</button>' : '') +
+        (i.status === 'stopped' ? '<button class="uc-btn" data-act="start" data-session="' + esc(s.session_no) + '" type="button">启动</button>' : '') +
+        '<button class="uc-btn" data-act="restart" data-session="' + esc(s.session_no) + '" type="button">重启</button>' +
+        '<button class="uc-btn uc-btn--danger" data-act="delete" data-session="' + esc(s.session_no) + '" data-instance="' + esc(i.instance_no) + '" type="button">释放会话</button>' +
+        '</div><p class="uc-hint" style="padding:0 13px 13px;margin:0">停止保留容器与工作区；释放会删除容器、默认保留工作区数据。</p></div></div>';
+    } else if (state.detailTab === 'desktop') {
+      body = '<div class="uc-panel"><div class="uc-panel__hd"><h2>桌面（KasmVNC）</h2><span class="uc-meta uc-chip">短时票据</span></div>' +
+        '<div style="padding:13px">' +
+        (i.runtime_class === 'headless' ? '<p class="uc-hint">无头实例没有桌面入口。</p>' :
+          '<p class="uc-hint">访问入口使用短时票据（默认 15 分钟有效），由控制面签发；桌面由 Agent 反代提供。</p>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="uc-btn uc-btn--pri" data-act="access" data-session="' + esc(s.session_no) + '" data-instance="' + esc(i.instance_no) + '" type="button">获取入口并打开桌面</button></div>' +
+          (state.accessUrl ? '<div class="live-url">' + esc(state.accessUrl) + '</div>' : '') +
+          (active ? '' : '<p class="uc-hint" style="margin-top:8px">实例未运行，请先启动。</p>')) +
+        '</div></div>';
+    } else {
+      body = '<div class="uc-panel"><div class="uc-panel__hd"><h2>容器日志</h2><span class="uc-meta uc-chip">Docker logs · tail 200</span><span class="uc-spacer"></span><button class="uc-btn uc-btn--sm" data-act="logs" data-session="' + esc(s.session_no) + '" data-instance="' + esc(i.instance_no) + '" type="button">刷新日志</button></div>' +
+        '<div style="padding:13px">' +
+        (state.logs === null ? '<div class="live-empty-hint">点「刷新日志」读取</div>' :
+          '<div class="uc-term live-log"><div class="uc-term__hd"><b>' + esc(i.instance_no) + '</b><span>docker logs --tail 200</span></div><div class="uc-term__body"><p>' + esc(state.logs || '（空）') + '</p></div></div>') +
+        '</div></div>';
+    }
+    return '<div class="uc-body--pad">' +
+      '<button class="live-back" data-act="back" type="button">← 返回实例</button>' +
+      '<div class="uc-head"><div><h1>' + esc(i.instance_no) + (i.name ? ' · ' + esc(i.name) : '') + '</h1><p>会话 ' + esc(s.session_no) + ' · 外部用户 ' + esc(s.external_user_id) + '</p></div>' +
+      '<div class="uc-head__act">' + instChip(i.status) + '<span class="uc-chip uc-chip--rt">' + esc(i.runtime_type) + '</span></div></div>' +
+      '<div class="uc-panel" style="padding:0 0 13px"><div class="uc-tabs">' + tabs + '</div>' + body.replace('<div class="uc-2col">', '<div class="uc-2col" style="padding:13px">') + '</div></div>';
+  }
+  function dl(k, v) { return '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>'; }
+
+  function viewTemplates() {
+    var rows = state.templates.map(function (t) {
+      var latest = t.latest_release;
+      var rels = (t.releases || []).map(function (r) {
+        var acts = '';
+        if (r.status === 'draft') acts = '<button class="uc-btn uc-btn--sm" data-act="publish-release" data-id="' + esc(r.id) + '" type="button">发布</button>';
+        else if (r.status === 'published') acts = '<button class="uc-btn uc-btn--sm" data-act="disable-release" data-id="' + esc(r.id) + '" type="button">停用</button>';
+        return '<tr class="is-static"><td><span class="uc-mono">v' + esc(r.version) + '</span></td><td>' + tplChip(r.status) + '</td>' +
+          '<td><span class="uc-mono">' + esc(r.image_ref) + '</span></td>' +
+          '<td><span class="uc-mono">' + esc(r.cpu) + 'C/' + esc(Math.round(r.memory_mb / 1024)) + 'G · ' + esc(r.runtime_class) + '</span></td>' +
+          '<td>' + esc(r.allow_reset ? '可重置' : '—') + '</td><td class="act">' + acts + '</td></tr>';
+      }).join('');
+      return '<div class="uc-panel" style="margin-bottom:12px"><div class="uc-panel__hd"><h2>' + esc(t.code) + ' · ' + esc(t.name) + '</h2>' + tplChip(t.status) +
+        '<span class="uc-spacer"></span><span class="live-mono">' + (latest ? '最新 v' + esc(latest.version) : '未发布') + '</span></div>' +
+        '<table class="uc-table"><thead><tr><th>版本</th><th>状态</th><th>镜像引用</th><th>默认规格</th><th>重置</th><th></th></tr></thead><tbody>' + (rels || '<tr><td colspan="6"><div class="live-empty-hint">暂无版本</div></td></tr>') + '</tbody></table></div>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>环境模板</h1><p>模板 code 对业务平台暴露；发布时固定镜像引用与 digest。创建/授权在 Swagger 或管理端 API 完成（界面表单待补）。</p></div></div>' +
+      (rows || '<div class="uc-panel"><div class="uc-empty"><b>还没有模板</b><p>用管理端 API 创建模板与发布版本。</p></div></div>') + '</div>';
+  }
+
+  function viewImages() {
+    var rows = state.images.map(function (img) {
+      var vs = (img.versions || []).map(function (v) {
+        var acts = '';
+        if (v.status === 'draft') acts = '<button class="uc-btn uc-btn--sm" data-act="publish-version" data-id="' + esc(v.id) + '" type="button">发布</button>';
+        else if (v.status === 'published') acts = '<button class="uc-btn uc-btn--sm" data-act="disable-version" data-id="' + esc(v.id) + '" type="button">停用</button>';
+        return '<tr class="is-static"><td><span class="uc-mono">v' + esc(v.version) + '</span></td><td>' + tplChip(v.status) + '</td><td><span class="uc-mono">' + esc(v.image_ref) + '</span></td>' +
+          '<td><span class="uc-mono">' + esc(v.digest || '—') + '</span></td><td><span class="uc-mono">' + esc(v.size_bytes ? (Math.round(v.size_bytes / 1e9) + ' GB') : '—') + '</span></td><td class="act">' + acts + '</td></tr>';
+      }).join('');
+      return '<div class="uc-panel" style="margin-bottom:12px"><div class="uc-panel__hd"><h2>' + esc(img.name) + '</h2>' + tplChip(img.status) +
+        '<span class="uc-spacer"></span><span class="live-mono">' + esc(img.runtime_type) + ' · ' + esc(img.base_os || '') + '</span></div>' +
+        '<table class="uc-table"><thead><tr><th>版本</th><th>状态</th><th>镜像引用</th><th>digest</th><th>大小</th><th></th></tr></thead><tbody>' + vs + '</tbody></table></div>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>镜像</h1><p>镜像与版本（digest 固定）。发布/停用可直接操作；登记镜像与新增版本在 Swagger 或管理端 API 完成。</p></div></div>' +
+      (rows || '<div class="uc-panel"><div class="uc-empty"><b>还没有镜像</b><p>用管理端 API 登记镜像与版本。</p></div></div>') + '</div>';
+  }
+
+  function viewPlatforms() {
+    var rows = state.platforms.map(function (row) {
+      var p = row.platform, d = row.detail;
+      var q = d && d.quota;
+      var creds = d ? (d.credentials || []) : [];
+      var activeCreds = creds.filter(function (c) { return c.status === 'active'; }).length;
+      return '<tr class="is-static"><td><span class="uc-name"><b>' + esc(p.code) + '</b><small>' + esc(p.name) + '</small></span></td>' +
+        '<td>' + chip(p.status === 'active' ? '启用' : '禁用', p.status === 'active' ? 'ok' : '') + '</td>' +
+        '<td><span class="uc-mono">' + esc(p.callback_url || '未配置') + '</span></td>' +
+        '<td><span class="uc-mono">' + activeCreds + ' 个公钥</span></td>' +
+        '<td><span class="uc-mono">' + (q ? ('并发 ' + q.max_sessions + ' · 桌面 ' + q.max_desktops + ' · 无头 ' + q.max_headless) : '默认配额') + '</span></td>' +
+        '<td><span class="uc-mono">' + esc(p.id) + '</span></td></tr>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>平台接入</h1><p>业务平台通过 RS256 JWT 调用 <code>/api/v1</code>。注册平台、登记公钥、设配额、轮换回调密钥在 Swagger 或管理端 API 完成。</p></div></div>' +
+      (state.platforms.length ? '<div class="uc-panel"><table class="uc-table"><thead><tr><th>平台</th><th>状态</th><th>回调地址</th><th>验签公钥</th><th>配额</th><th>平台 ID</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="uc-panel"><div class="uc-empty"><b>还没有接入平台</b><p>用管理端 API 注册平台并登记 RS256 公钥。</p></div></div>') + '</div>';
+  }
+
+  function viewNodes() {
+    var rows = state.nodes.map(function (n) {
+      var cpuPct = n.cpu_total ? Math.round(n.cpu_allocated / n.cpu_total * 100) : 0;
+      var memPct = n.memory_mb_total ? Math.round(n.memory_mb_allocated / n.memory_mb_total * 100) : 0;
+      return '<tr class="is-static"><td><span class="uc-name"><b>' + esc(n.name) + '</b><small>' + esc(n.endpoint) + '</small></span></td>' +
+        '<td>' + chip(n.status === 'online' ? '在线' : (n.status === 'draining' ? '排空中' : '离线'), n.status === 'online' ? 'ok' : 'warn') + '</td>' +
+        '<td><div class="uc-meters" style="padding:0"><div class="uc-meter"><span class="uc-meter__k">CPU</span><span class="uc-bar-track"><i class="' + (cpuPct > 80 ? 'is-warn' : '') + '" style="--w:' + cpuPct + '%"></i></span><span class="uc-meter__v">' + n.cpu_allocated + ' / ' + n.cpu_total + '</span></div>' +
+        '<div class="uc-meter"><span class="uc-meter__k">内存</span><span class="uc-bar-track"><i class="' + (memPct > 80 ? 'is-warn' : '') + '" style="--w:' + memPct + '%"></i></span><span class="uc-meter__v">' + Math.round(n.memory_mb_allocated / 1024) + ' / ' + Math.round(n.memory_mb_total / 1024) + ' G</span></div></div></td>' +
+        '<td><span class="uc-mono">' + esc(fmtTime(n.last_heartbeat_at)) + '</span></td></tr>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>节点</h1><p>多节点模式下 Agent 自注册并上报容量；单机模式不注册节点，控制面直接连接 RUNTIME_AGENT_URL。</p></div></div>' +
+      (state.nodes.length ? '<div class="uc-panel"><table class="uc-table"><thead><tr><th>节点</th><th>状态</th><th>分配</th><th>最近心跳</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="uc-panel"><div class="uc-empty"><b>当前是单机模式</b><p>没有注册节点；控制面通过 RUNTIME_AGENT_URL 直连 Agent。</p></div></div>') + '</div>';
+  }
+
+  function viewEvents() {
+    var rows = state.events.map(function (e) {
+      return '<tr class="is-static"><td><span class="uc-mono">' + esc(fmtTime(e.created_at)) + '</span></td>' +
+        '<td>' + esc(EV_LABEL[e.event] || e.event) + '</td>' +
+        '<td><span class="uc-mono">' + esc(e.instance_no) + '</span></td>' +
+        '<td><span class="uc-mono">' + esc(e.session_no) + '</span></td>' +
+        '<td>' + esc(e.external_user_id || '—') + '</td>' +
+        '<td><span class="uc-mono">' + esc(e.actor || '—') + '</span></td>' +
+        '<td><span class="live-mono">' + esc(JSON.stringify(e.detail || {}).slice(0, 80)) + '</span></td></tr>';
+    }).join('');
+    return '<div class="uc-body--pad"><div class="uc-head"><div><h1>审计</h1><p>实例生命周期事件（创建 / 调度 / 启停 / 释放 / 失败 / 对账），按时间倒序。</p></div></div>' +
+      (state.events.length ? '<div class="uc-panel"><table class="uc-table"><thead><tr><th>时间</th><th>事件</th><th>实例</th><th>会话</th><th>外部用户</th><th>操作者</th><th>详情</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="uc-panel"><div class="uc-empty"><b>暂无事件</b><p>创建或操作实例后这里会出现记录。</p></div></div>') + '</div>';
+  }
+
+  // ---------- 交互 ----------
+  function showGate(msg) {
+    $('#gate').hidden = false;
+    $('#gate-api').value = API;
+    $('#gate-token').value = TOKEN;
+    var e = $('#gate-err');
+    if (msg) { e.hidden = false; e.textContent = msg; } else { e.hidden = true; }
+  }
+  function hideGate() { $('#gate').hidden = true; }
+
+  function openNew(force) {
+    if (!state.templates.length && !force) {
+      loadTemplates().then(function () { openNew(true); }).catch(function (e) { toast(e.message || '读取模板失败', true); });
+      return;
+    }
+    var published = state.templates.filter(function (t) { return t.status === 'published' && t.latest_release; });
+    var sel = $('#new-template');
+    if (!published.length) {
+      toast('还没有已发布模板：先在 Swagger 创建模板并发布版本', true);
+      return;
+    }
+    sel.innerHTML = published.map(function (t) {
+      return '<option value="' + esc(t.code) + '">' + esc(t.code) + ' · ' + esc(t.name) + '（v' + esc(t.latest_release.version) + '）</option>';
+    }).join('');
+    // 每个用户默认只允许 1 个并发容器；默认填一个未占用的演示用户，减少演示撞配额
+    var u = $('#new-user');
+    if (!u.value || /^student_\d{3}$/.test(u.value)) u.value = 'student_' + String(Math.floor(100 + Math.random() * 900));
+    $('#new-err').hidden = true;
+    $('#new-modal').hidden = false;
+    $('#new-name').focus();
+  }
+
+  function createSession() {
+    var body = {
+      template_code: $('#new-template').value,
+      name: $('#new-name').value.trim(),
+      external_user_id: $('#new-user').value.trim(),
+      ttl_minutes: parseInt($('#new-ttl').value, 10) || 30
+    };
+    var err = $('#new-err');
+    if (!body.external_user_id) { err.hidden = false; err.textContent = '请填写外部用户 ID'; return; }
+    api('/api/admin/v1/runtime/sessions', { method: 'POST', body: body }).then(function (s) {
+      $('#new-modal').hidden = true;
+      toast('已创建 ' + s.session_no + '，正在调度…');
+      state.view = 'instances';
+      load();
+    }).catch(function (e) {
+      err.hidden = false; err.textContent = e.message || '创建失败';
+    });
+  }
+
+  function openDelete(sessionNo, instanceNo) {
+    state._del = { sessionNo: sessionNo, instanceNo: instanceNo };
+    $('#del-name').textContent = instanceNo;
+    $('#del-info').innerHTML = '<li>会话 <code>' + esc(sessionNo) + '</code> 下的实例会被删除</li><li>工作区保留（可在数据盘继续保留）</li><li>操作会写入审计事件</li>';
+    $('#del-input').value = '';
+    $('#del-ok').disabled = true;
+    $('#del-err').hidden = true;
+    $('#del-modal').hidden = false;
+    $('#del-input').focus();
+  }
+  function confirmDelete() {
+    var d = state._del;
+    if (!d) return;
+    api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(d.sessionNo) + '?purge_workspace=false', { method: 'DELETE' })
+      .then(function () {
+        $('#del-modal').hidden = true;
+        toast('已释放 ' + d.sessionNo);
+        state.detail = null; state.view = 'instances'; load();
+      }).catch(function (e) { var el = $('#del-err'); el.hidden = false; el.textContent = e.message || '释放失败'; });
+  }
+
+  function act(action, el) {
+    var session = el.dataset.session;
+    var instance = el.dataset.instance;
+    if (action === 'new-session') { openNew(); return; }
+    if (action === 'new-cancel') { $('#new-modal').hidden = true; return; }
+    if (action === 'new-submit') { createSession(); return; }
+    if (action === 'del-cancel') { $('#del-modal').hidden = true; return; }
+    if (action === 'delete') { openDelete(session, instance); return; }
+    if (action === 'back') { state.detail = null; state.view = 'instances'; show('instances'); return; }
+    if (action === 'refresh') { load(); return; }
+    if (action === 'logout') { TOKEN = ''; try { localStorage.removeItem('unicore_admin_token'); } catch (e) {} showGate(''); return; }
+    if (action === 'start' || action === 'stop' || action === 'restart') {
+      api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/' + action, { method: 'POST' })
+        .then(function () { toast('已' + ({ start: '启动', stop: '停止', restart: '重启' })[action] + ' ' + session); load(); })
+        .catch(function (e) { toast(e.message || '操作失败', true); });
+      return;
+    }
+    if (action === 'access') {
+      api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/access?instance_no=' + encodeURIComponent(instance || ''), { method: 'POST' })
+        .then(function (d) {
+          // 管理端返回扁平结构 {url, kind, expires_at}；平台 API 才是 {entries:[...]}
+          var url = d.entries && d.entries[0] ? d.entries[0].url : (d.url || '');
+          var full = url;
+          if (url && url.charAt(0) === '/' && state.agentBase) full = state.agentBase.replace(/\/$/, '') + url;
+          state.accessUrl = full || url;
+          if (full) window.open(full, '_blank', 'noopener');
+          render();
+          toast('已签发桌面入口（15 分钟内有效）');
+        }).catch(function (e) { toast(e.message || '获取入口失败', true); });
+      return;
+    }
+    if (action === 'logs') {
+      api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/logs?tail=200&instance_no=' + encodeURIComponent(instance || ''))
+        .then(function (d) { state.logs = d.content || ''; state.detailTab = 'logs'; render(); })
+        .catch(function (e) { toast(e.message || '读取日志失败', true); });
+      return;
+    }
+  }
+
+  // ---------- 事件绑定 ----------
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    var nav = t.closest('[data-go]');
+    if (nav) { state.detail = null; show(nav.dataset.go); return; }
+    var rowAct = t.closest('[data-row-act]');
+    if (rowAct) { ev.stopPropagation(); if (rowAct.dataset.rowAct === 'open') openDetail(rowAct.dataset.session, rowAct.dataset.instance); return; }
+    var tr = t.closest('tr[data-instance]');
+    if (tr && !t.closest('button')) { openDetail(tr.dataset.session, tr.dataset.instance); return; }
+    var filter = t.closest('[data-filter]');
+    if (filter) { state.filter = filter.dataset.filter; load(); return; }
+    var dtab = t.closest('[data-detail-tab]');
+    if (dtab) {
+      state.detailTab = dtab.dataset.detailTab;
+      if (state.detailTab === 'logs' && state.logs === null && state.detail) {
+        act('logs', { dataset: { session: state.detail.session_no, instance: state.detail.instance_no } });
+        return;
+      }
+      render(); return;
+    }
+    var a = t.closest('[data-act]');
+    if (a) {
+      if (a.dataset.act === 'gate-enter') { return; }
+      act(a.dataset.act, a);
+      return;
+    }
+    // 非 action 的 data-ac 类按钮（模板/镜像发布停用）
+    var pub = t.closest('[data-act="publish-release"]');
+    if (pub) return;
+  });
+
+  function openDetail(sessionNo, instanceNo) {
+    state.detail = { session_no: sessionNo, instance_no: instanceNo, session: null, inst: null };
+    state.detailTab = 'info'; state.logs = null; state.accessUrl = null;
+    show('detail');
+  }
+
+  // 模板/镜像的发布停用
+  document.addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-act]');
+    if (!el) return;
+    var a = el.dataset.act;
+    if (a === 'publish-release' || a === 'disable-release' || a === 'publish-version' || a === 'disable-version') {
+      var url = '/api/admin/v1/runtime/';
+      if (a === 'publish-release') url += 'releases/' + el.dataset.id + '/publish';
+      else if (a === 'disable-release') url += 'releases/' + el.dataset.id + '/disable';
+      else if (a === 'publish-version') url += 'versions/' + el.dataset.id + '/publish';
+      else url += 'versions/' + el.dataset.id + '/disable';
+      api(url, { method: 'POST' }).then(function () { toast('操作成功'); load(); }).catch(function (e) { toast(e.message || '操作失败', true); });
+    }
+  });
+
+  $('#del-input').addEventListener('input', function () {
+    var expect = state._del ? state._del.instanceNo : '';
+    $('#del-ok').disabled = this.value !== expect;
+  });
+  $('#del-ok').addEventListener('click', confirmDelete);
+  $('#gate-token').addEventListener('keydown', function (e) { if (e.key === 'Enter') gateEnter(); });
+  $('#gate-api').addEventListener('keydown', function (e) { if (e.key === 'Enter') gateEnter(); });
+  function gateEnter() {
+    var token = $('#gate-token').value.trim();
+    var apiBase = $('#gate-api').value.trim().replace(/\/$/, '');
+    if (!token) { var e = $('#gate-err'); e.hidden = false; e.textContent = '请填写管理端 token'; return; }
+    TOKEN = token; API = apiBase || API;
+    try { localStorage.setItem('unicore_admin_token', TOKEN); } catch (err) {}
+    api('/api/admin/v1/runtime/overview').then(function () {
+      hideGate();
+      state.view = 'overview';
+      load();
+    }).catch(function (err) {
+      var e = $('#gate-err'); e.hidden = false; e.textContent = err.status === 401 ? 'token 无效' : (err.message || '连接失败');
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-act="gate-enter"]');
+    if (b) gateEnter();
+  });
+
+  // ---------- 启动 ----------
+  $('#apiLabel').textContent = API;
+  var initialView = qs.get('view');
+  var initialSession = qs.get('session');
+  var initialInstance = qs.get('instance');
+  var initialTab = qs.get('tab');
+  var initialModal = qs.get('modal');
+  var VIEWS = ['overview', 'instances', 'detail', 'templates', 'images', 'platforms', 'nodes', 'events'];
+  if (initialTab && ['info', 'desktop', 'logs'].indexOf(initialTab) >= 0) state.detailTab = initialTab;
+  if (!TOKEN) { showGate(''); }
+  else {
+    api('/api/admin/v1/runtime/overview').then(function (o) {
+      // 先记下 agent 基址：深链直达详情时也需要它来拼绝对桌面入口
+      state.agentBase = (o && o.agent_base) || '';
+      if (initialView && VIEWS.indexOf(initialView) >= 0) {
+        if (initialView === 'detail' && initialSession) {
+          state.detail = { session_no: initialSession, instance_no: initialInstance || '', session: null, inst: null };
+          state.view = 'detail';
+        } else {
+          state.view = initialView === 'detail' ? 'instances' : initialView;
+        }
+      }
+      show(state.view);
+      if (initialModal === 'new') loadTemplates().then(openNew).catch(function () {});
+    }).catch(function (err) { showGate(err.status === 401 ? '保存的 token 无效，请重新填写' : ''); });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { $('#new-modal').hidden = true; $('#del-modal').hidden = true; }
+  });
+})();
+</script>
+</body>
+</html>
