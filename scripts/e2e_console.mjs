@@ -55,6 +55,7 @@ function check(name, cond, detail = '') {
 
 let seed = {};
 try { seed = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')); } catch { /* optional */ }
+let priorDefaultProfileId = null; // 创建测试规格前的默认规格，清理时恢复
 let baseUrl = `${CONSOLE_URL}?api=${encodeURIComponent(API)}`;
 if (TOKEN) baseUrl += `&token=${encodeURIComponent(TOKEN)}`;
 
@@ -162,11 +163,11 @@ async function cleanupE2E() {
     for (const p of profs.filter((x) => (x.name || '').includes('控制台 E2E'))) {
       await api(`/api/admin/v1/runtime/resource-profiles/${p.id}`, { method: 'DELETE' });
     }
-    // E2E 期间可能把默认规格指向了测试规格；清理后恢复一个有默认
+    // E2E 期间把默认规格指向了测试规格；清理后恢复原来的默认（若已不存在则退而取第一个启用的）
     const rest = (await api('/api/admin/v1/runtime/resource-profiles')).items || [];
     if (rest.length && !rest.some((x) => x.is_default)) {
-      const first = rest.find((x) => x.enabled) || rest[0];
-      await api(`/api/admin/v1/runtime/resource-profiles/${first.id}`, { method: 'PATCH', body: { is_default: true } });
+      const restore = (priorDefaultProfileId && rest.find((x) => x.id === priorDefaultProfileId)) || rest.find((x) => x.enabled) || rest[0];
+      await api(`/api/admin/v1/runtime/resource-profiles/${restore.id}`, { method: 'PATCH', body: { is_default: true } });
     }
   } catch { /* best effort */ }
 }
@@ -563,6 +564,40 @@ try {
   }, 10000, '镜像版本创建');
   check('镜像：新增版本成功（草稿 / 大小换算 / 元数据）', true, '1.0.0');
 
+  // 编辑草稿版本
+  await waitFor(`Array.from(document.querySelectorAll('.uc-panel')).some((p) => p.textContent.includes('控制台 E2E 镜像（改）'))`, 10000, '镜像面板（草稿）');
+  await evalJs(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    panel.querySelector('[data-act="edit-imgver"]').click();
+  })()`);
+  await waitFor(`!document.getElementById('imgver-modal').hidden`, 5000, '编辑草稿版本弹窗');
+  const verEdit = await evalJs(`({
+    title: document.getElementById('imgver-h').textContent,
+    ver: document.getElementById('imgver-version').value,
+    disabled: document.getElementById('imgver-version').disabled,
+    ref: document.getElementById('imgver-ref').value,
+    size: document.getElementById('imgver-size').value,
+    btn: document.getElementById('imgver-submit').textContent
+  })`);
+  check('镜像：草稿版本编辑弹窗回填（版本号锁定）',
+    verEdit.title.includes('编辑镜像版本 v1.0.0') && verEdit.ver === '1.0.0' && verEdit.disabled === true &&
+    verEdit.ref === 'alpine:latest' && verEdit.size === '0.5' && verEdit.btn === '保存',
+    JSON.stringify(verEdit));
+  await evalJs(`(() => {
+    document.getElementById('imgver-ref').value = 'alpine:3.20';
+    document.getElementById('imgver-digest').value = 'sha256:console-e2e-v2';
+    document.getElementById('imgver-size').value = '0.6';
+    document.getElementById('imgver-notes').value = '草稿已编辑';
+  })()`);
+  await evalJs(`document.getElementById('imgver-submit').click()`);
+  await waitFor(`document.getElementById('imgver-modal').hidden`, 10000, '草稿版本保存后关闭');
+  await waitUntil(async () => {
+    const img = (await api('/api/admin/v1/runtime/images')).items.find((x) => x.name === '控制台 E2E 镜像（改）');
+    const v = img?.versions?.find((x) => x.version === '1.0.0');
+    return v && v.status === 'draft' && v.image_ref === 'alpine:3.20' && v.digest === 'sha256:console-e2e-v2' && v.size_bytes === 600000000 && v.notes === '草稿已编辑';
+  }, 10000, '草稿版本保存');
+  check('镜像：编辑草稿版本（image_ref/digest/大小/备注）', true, '');
+
   // 发布版本
   await waitFor(`Array.from(document.querySelectorAll('.uc-panel')).some((p) => p.textContent.includes('控制台 E2E 镜像（改）'))`, 10000, '镜像面板刷新');
   await evalJs(`(() => {
@@ -574,6 +609,13 @@ try {
     return img?.status === 'published' && img.versions?.some((v) => v.status === 'published');
   }, 12000, '发布镜像版本');
   check('镜像：发布版本成功', true, 'published');
+
+  // 发布后不再提供编辑（只有草稿可改）
+  await waitFor(`(() => {
+    const panel = Array.from(document.querySelectorAll('.uc-panel')).find((p) => p.textContent.includes('控制台 E2E 镜像（改）'));
+    return !!(panel && panel.querySelector('[data-act="disable-version"]') && !panel.querySelector('[data-act="edit-imgver"]'));
+  })()`, 10000, '发布后编辑按钮消失');
+  check('镜像：已发布版本不可编辑（无编辑按钮）', true, '');
 
   // 停用版本（取消发布后才能删除镜像）
   await waitFor(`(() => {
@@ -611,6 +653,7 @@ try {
   check('镜像：列表刷新后行消失', imgGone, '');
 
   // ---------- 8. 资源规格表单 ----------
+  priorDefaultProfileId = ((await api('/api/admin/v1/runtime/resource-profiles')).items.find((p) => p.is_default) || {}).id || null;
   await evalJs(`document.querySelector('.uc-nav[data-go="profiles"]').click()`);
   await waitFor(`document.querySelector('[data-act="new-profile"]')`, 10000, '资源规格页');
   await evalJs(`document.querySelector('.uc-head__act [data-act="new-profile"]').click()`);

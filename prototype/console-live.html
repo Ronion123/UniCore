@@ -72,6 +72,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
 .uc-dialog select { width: 100%; height: 32px; padding: 0 8px; font: inherit; font-size: 12.5px; color: var(--uc-ink); background: var(--uc-bg); border: 1px solid var(--uc-line); border-radius: 7px; }
 .uc-dialog textarea { width: 100%; padding: 8px 9px; font-family: var(--font-mono); font-size: 11.5px; color: var(--uc-ink); background: var(--uc-bg); border: 1px solid var(--uc-line); border-radius: 7px; resize: vertical; }
 .uc-dialog input[type="checkbox"] { width: auto; height: auto; margin: 0; }
+.uc-dialog input:disabled { background: var(--uc-surface); color: var(--uc-muted); cursor: not-allowed; }
 .live-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .live-check { display: flex; align-items: center; gap: 6px; height: 32px; font-size: 12.5px; color: var(--uc-ink); }
 .live-section { padding: 12px 0; border-top: 1px solid var(--uc-line); }
@@ -292,7 +293,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     <div class="live-err" id="imgver-err" hidden></div>
     <div class="uc-dialog__act">
       <button class="uc-btn" data-act="imgver-cancel" type="button">取消</button>
-      <button class="uc-btn uc-btn--pri" data-act="imgver-submit" type="button">创建版本</button>
+      <button class="uc-btn uc-btn--pri" data-act="imgver-submit" id="imgver-submit" type="button">创建版本</button>
     </div>
   </div>
 </div>
@@ -378,6 +379,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     _platId: null,
     _imgEdit: null,
     _imgVer: null,
+    _imgVerEdit: null,
     _profEdit: null
   };
 
@@ -713,7 +715,8 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       var hasPublished = (img.versions || []).some(function (v) { return v.status === 'published'; });
       var vs = (img.versions || []).map(function (v) {
         var acts = '';
-        if (v.status === 'draft') acts = '<button class="uc-btn uc-btn--sm" data-act="publish-version" data-id="' + esc(v.id) + '" type="button">发布</button>';
+        if (v.status === 'draft') acts = '<button class="uc-btn uc-btn--sm" data-act="edit-imgver" data-id="' + esc(v.id) + '" data-image="' + esc(img.id) + '" type="button">编辑</button>' +
+          '<button class="uc-btn uc-btn--sm" data-act="publish-version" data-id="' + esc(v.id) + '" type="button">发布</button>';
         else if (v.status === 'published') acts = '<button class="uc-btn uc-btn--sm" data-act="disable-version" data-id="' + esc(v.id) + '" type="button">停用</button>';
         return '<tr class="is-static"><td><span class="uc-mono">v' + esc(v.version) + '</span></td><td>' + stChip(v.status) + '</td><td><span class="uc-mono">' + esc(v.image_ref) + '</span></td>' +
           '<td><span class="uc-mono">' + esc(v.digest || '—') + '</span></td><td><span class="uc-mono">' + esc(fmtSize(v.size_bytes)) + '</span></td>' +
@@ -1046,13 +1049,46 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       load();
     }).catch(function (e) { showErr('#img-err', e.message || '保存失败'); });
   }
-  function openImgVerModal(imageId) {
+  function findImageVersion(param) {
+    if (!param) return null;
+    for (var i = 0; i < state.images.length; i++) {
+      var img = state.images[i];
+      var vs = img.versions || [];
+      for (var j = 0; j < vs.length; j++) {
+        if (vs[j].id === param || (img.name + ':' + vs[j].version) === param || (img.name + ' / v' + vs[j].version) === param) {
+          return { image: img, version: vs[j] };
+        }
+      }
+    }
+    return null;
+  }
+  function openImgVerModal(imageId, version) {
     var img = state.images.filter(function (x) { return x.id === imageId; })[0];
     if (!img) return;
     state._imgVer = imageId;
+    state._imgVerEdit = version ? version.id : null;
+    if (version) {
+      $('#imgver-h').textContent = '编辑镜像版本 v' + version.version;
+      $('#imgver-sub').textContent = '镜像 ' + img.name + ' · 当前为草稿版本：可修改 image_ref / digest / 大小 / 元数据；发布后固定不可改。';
+      $('#imgver-version').value = version.version;
+      $('#imgver-version').disabled = true;
+      $('#imgver-ref').value = version.image_ref || '';
+      $('#imgver-digest').value = version.digest || '';
+      $('#imgver-size').value = version.size_bytes ? String(Math.round(version.size_bytes / 1e9 * 1000) / 1000) : '';
+      $('#imgver-os').value = version.os_release || '';
+      $('#imgver-user').value = version.desktop_user || '';
+      $('#imgver-notes').value = version.notes || '';
+      $('#imgver-submit').textContent = '保存';
+      showErr('#imgver-err', '');
+      $('#imgver-modal').hidden = false;
+      $('#imgver-ref').focus();
+      return;
+    }
     $('#imgver-h').textContent = '新增镜像版本';
     $('#imgver-sub').textContent = '镜像 ' + img.name + '：创建草稿版本，确认后点「发布」；发布后版本不可修改。';
+    $('#imgver-version').disabled = false;
     ['#imgver-version', '#imgver-ref', '#imgver-digest', '#imgver-size', '#imgver-os', '#imgver-user', '#imgver-notes'].forEach(function (id) { $(id).value = ''; });
+    $('#imgver-submit').textContent = '创建版本';
     showErr('#imgver-err', '');
     $('#imgver-modal').hidden = false;
     $('#imgver-version').focus();
@@ -1060,27 +1096,33 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   function submitImgVer() {
     var imgId = state._imgVer;
     if (!imgId) return;
+    var editId = state._imgVerEdit;
     var version = $('#imgver-version').value.trim();
     var ref = $('#imgver-ref').value.trim();
-    if (!version) { showErr('#imgver-err', '请填写版本号'); return; }
+    if (!editId && !version) { showErr('#imgver-err', '请填写版本号'); return; }
     if (!ref) { showErr('#imgver-err', '请填写镜像引用 image_ref'); return; }
     var sizeGb = parseFloat($('#imgver-size').value);
     var sizeBytes = isNaN(sizeGb) || sizeGb < 0 ? 0 : Math.round(sizeGb * 1e9);
-    api('/api/admin/v1/runtime/images/' + encodeURIComponent(imgId) + '/versions', {
-      method: 'POST',
-      body: {
-        version: version, image_ref: ref,
-        digest: $('#imgver-digest').value.trim() || null,
-        size_bytes: sizeBytes,
-        os_release: $('#imgver-os').value.trim() || null,
-        desktop_user: $('#imgver-user').value.trim() || null,
-        notes: $('#imgver-notes').value.trim() || null
-      }
-    }).then(function () {
+    var payload = {
+      image_ref: ref,
+      digest: $('#imgver-digest').value.trim() || null,
+      size_bytes: sizeBytes,
+      os_release: $('#imgver-os').value.trim() || null,
+      desktop_user: $('#imgver-user').value.trim() || null,
+      notes: $('#imgver-notes').value.trim() || null
+    };
+    var req;
+    if (editId) {
+      req = api('/api/admin/v1/runtime/versions/' + encodeURIComponent(editId), { method: 'PATCH', body: payload });
+    } else {
+      payload.version = version;
+      req = api('/api/admin/v1/runtime/images/' + encodeURIComponent(imgId) + '/versions', { method: 'POST', body: payload });
+    }
+    req.then(function () {
       $('#imgver-modal').hidden = true;
-      toast('已创建镜像版本 v' + version + '（草稿），记得点「发布」');
+      toast(editId ? ('已保存镜像版本 v' + version) : ('已创建镜像版本 v' + version + '（草稿），记得点「发布」'));
       load();
-    }).catch(function (e) { showErr('#imgver-err', e.message || '创建失败'); });
+    }).catch(function (e) { showErr('#imgver-err', e.message || (editId ? '保存失败' : '创建失败')); });
   }
   function deleteImage(imgId, name) {
     openConfirm('删除镜像', '删除镜像 ' + name + ' 及其所有草稿/已停用版本。只有不存在已发布版本的镜像可删除。', function () {
@@ -1372,6 +1414,11 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       case 'img-cancel': $('#img-modal').hidden = true; return;
       case 'img-submit': submitImg(); return;
       case 'open-imgver': openImgVerModal(id); return;
+      case 'edit-imgver': {
+        var hit = findImageVersion(id);
+        if (hit) openImgVerModal(hit.image.id, hit.version);
+        return;
+      }
       case 'imgver-cancel': $('#imgver-modal').hidden = true; return;
       case 'imgver-submit': submitImgVer(); return;
       case 'delete-image': deleteImage(id, el.dataset.name); return;
@@ -1502,6 +1549,14 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
         var img = platParam ? state.images.filter(function (x) { return x.id === platParam || x.name === platParam; })[0] : state.images[0];
         if (!img) { toast('没有可用镜像', true); return; }
         if (kind === 'imgver') openImgVerModal(img.id); else openImgModal(img);
+      }).catch(function () {});
+      return;
+    }
+    if (kind === 'edit-imgver') {
+      loadImages().then(function () {
+        var hit = findImageVersion(platParam);
+        if (!hit) { toast('没有找到该镜像版本', true); return; }
+        openImgVerModal(hit.image.id, hit.version);
       }).catch(function () {});
       return;
     }
