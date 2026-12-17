@@ -14,7 +14,8 @@
 （决策见 [ADR-0004](<./docs/adr/0004-容器资源管理以搬出方式落地.md>)，实施记录见
 [design 0008](<./docs/design/0008-批1抽取实施记录.md>)、[0009](<./docs/design/0009-批2抽取实施记录.md>)、
 [0010](<./docs/design/0010-批3抽取实施记录.md>)、[0011](<./docs/design/0011-控制台接真实API.md>)、
-[0012](<./docs/design/0012-模板平台表单与免登录控制台.md>)、[0013](<./docs/design/0013-镜像管理表单.md>)、[0014](<./docs/design/0014-资源规格管理表单.md>)、[0015](<./docs/design/0015-草稿镜像版本编辑.md>)）。
+[0012](<./docs/design/0012-模板平台表单与免登录控制台.md>)、[0013](<./docs/design/0013-镜像管理表单.md>)、[0014](<./docs/design/0014-资源规格管理表单.md>)、[0015](<./docs/design/0015-草稿镜像版本编辑.md>)、[0016 总体架构](<./docs/design/0016-容器资源中心总体架构.md>)）。
+> **架构图（HTML）**：[`prototype/architecture.html`](<./prototype/architecture.html>) —— 分层总览、代码地图、对象模型、Harbor 入库、启动链路、访问与文件、多节点与 50+ 容量、现状差距、速查（本地演示 `http://127.0.0.1:18080/architecture.html`）。
 
 | 项 | 状态 |
 |---|---|
@@ -74,6 +75,7 @@
 | [docs/design/0013 镜像管理表单](<./docs/design/0013-镜像管理表单.md>) | 镜像登记/编辑/删除、版本新增/发布/停用；E2E 扩到 43 项 |
 | [docs/design/0014 资源规格管理表单](<./docs/design/0014-资源规格管理表单.md>) | 规格新建/编辑/删除/设为默认；新建会话可选规格；E2E 扩到 50 项 |
 | [docs/design/0015 草稿镜像版本编辑](<./docs/design/0015-草稿镜像版本编辑.md>) | 草稿版本内容编辑（版本号锁定）；发布后不可编辑；E2E 扩到 53 项 |
+| [docs/design/0016 容器资源中心总体架构](<./docs/design/0016-容器资源中心总体架构.md>) | **总体架构文字版**：分层、组件、数据模型、Harbor 入库、启动链路、访问/文件、多节点容量、现状差距；配图 `prototype/architecture.html` |
 | [docs/contracts/unicore-openapi.yaml](<./docs/contracts/unicore-openapi.yaml>) | 业务平台开放 API 契约（批 3 使用） |
 
 ### 背景材料
@@ -97,7 +99,7 @@ tests/         pytest（76 用例）
 scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
 deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）
 docs/          adr / design / contracts / runbooks
-prototype/     控制台原型（3 份 HTML）+ 调研 + 决策单
+prototype/     控制台原型 + 总体架构图（architecture.html）+ 调研 + 决策单
 ```
 
 ---
