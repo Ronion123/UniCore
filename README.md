@@ -16,6 +16,7 @@
 [0010](<./docs/design/0010-批3抽取实施记录.md>)、[0011](<./docs/design/0011-控制台接真实API.md>)、
 [0012](<./docs/design/0012-模板平台表单与免登录控制台.md>)、[0013](<./docs/design/0013-镜像管理表单.md>)、[0014](<./docs/design/0014-资源规格管理表单.md>)、[0015](<./docs/design/0015-草稿镜像版本编辑.md>)、[0016 总体架构](<./docs/design/0016-容器资源中心总体架构.md>)）。
 > **架构图（HTML）**：[`prototype/architecture.html`](<./prototype/architecture.html>) —— 分层总览、代码地图、对象模型、Harbor 入库、启动链路、访问与文件、多节点与 50+ 容量、现状差距、速查（本地演示 `http://127.0.0.1:18080/architecture.html`）。
+> **当前联调环境（单节点）**：已部署到 **`192.168.22.244`（yhsz-server）** —— 控制台 <http://192.168.22.244:18080/console-live.html>（免登录）、API <http://192.168.22.244:18000/healthz>；部署记录 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>)。开发机旧演示栈仍在（与新环境无关）。
 
 | 项 | 状态 |
 |---|---|
@@ -26,6 +27,7 @@
 | 实时控制台 | **已完成**：`prototype/console-live.html` —— 总览/实例/模板/镜像/资源规格/平台/节点/审计；新建会话（可选模板与规格）、启停/释放、日志、桌面入口；**模板 / 平台 / 镜像 / 资源规格管理表单**（建模板/版本/发布/授权/删除；接入平台/公钥/配额/轮换密钥/删除；登记/编辑/删除镜像、新增/编辑草稿/发布/停用版本；规格新建/编辑/删除/设为默认） |
 | 管理端登录 | **暂缓**（按产品要求）；共享 token 也不再需要 —— 控制台**打开即进**，管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；仅作可选兜底） |
 | 设计原型 | 3 份 HTML 原型已定稿（`prototype/`）；`console.html` 为静态样例，实时版为 `console-live.html` |
+| 联调部署 | **单节点已上线（2026-12-18）**：`192.168.22.244`（Docker 29.1.3 + 控制面 + PG + Node Agent + 控制台 + KasmVNC 桌面，`RUNTIME_MULTI_NODE=false`）；详见 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>) |
 
 ---
 
@@ -97,7 +99,7 @@ app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform
 db/init/       编号 SQL 迁移（001_init.sql 9 表；002_batch3.sql 模板层/平台/回调 8 表）
 tests/         pytest（76 用例）
 scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
-deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）
+deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）+ deploy/224/（22.244 单节点实际部署：重建脚本 + env 样例）
 docs/          adr / design / contracts / runbooks
 prototype/     控制台原型 + 总体架构图（architecture.html）+ 调研 + 决策单
 ```
@@ -140,6 +142,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 实时控制台（`prototype/console-live.html`，**打开即进**；模板 / 平台 / 镜像 / 资源规格管理表单已内置）。
 
 控制台本地打开方式见 [docs/runbooks/003-本地启动演示栈.md](<./docs/runbooks/003-本地启动演示栈.md>)。
+
+> 当前联调环境已部署到 **192.168.22.244**，见 [docs/runbooks/007-22.244-单节点部署记录.md](<./docs/runbooks/007-22.244-单节点部署记录.md>)；以下 003 仍是 Windows + Docker Desktop 本地从零启动的说明。
 
 端到端冒烟（需 Docker 内的 PG16）：
 
