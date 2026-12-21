@@ -768,6 +768,24 @@ class RuntimeAgentService:
             "size": int((image.attrs or {}).get("Size") or 0),
         }
 
+    def pull_image(self, image_ref: str) -> dict[str, Any]:
+        """按 ref（可含 digest）从仓库拉取镜像；已在本地则直接返回（幂等）。"""
+        ref = (image_ref or "").strip()
+        if not ref:
+            raise RuntimeAgentServiceError("镜像 ref 不能为空", status_code=422)
+        try:
+            existing = self.client.images.get(ref)
+            return {"exists": True, "pulled": False, "ref": ref, "id": existing.id}
+        except (ImageNotFound, NotFound):
+            pass
+        except APIError as exc:
+            raise RuntimeAgentServiceError(f"查询镜像失败：{exc}", status_code=503) from exc
+        try:
+            image = self.client.images.pull(ref)
+        except (APIError, NotFound) as exc:
+            raise RuntimeAgentServiceError(f"拉取镜像失败：{exc}", status_code=503) from exc
+        return {"exists": True, "pulled": True, "ref": ref, "id": image.id}
+
     # ------------------------------------------------------------------
     # container lifecycle
     # ------------------------------------------------------------------

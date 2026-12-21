@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     runtime_workspace_quota_gb: int = 20
     # 是否在 Agent 启动时把已存在但未挂载的卷重新挂回
     runtime_workspace_volume_repair: bool = True
+    # 镜像仓库（Docker Registry v2 / Harbor）适配器超时
+    registry_timeout_seconds: float = 20.0
 
     # 规格默认值
     runtime_default_ttl_minutes: int = 120

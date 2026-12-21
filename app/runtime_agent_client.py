@@ -75,6 +75,21 @@ def check_image(image_ref: str, *, endpoint: str | None = None) -> dict[str, Any
     return response.json()
 
 
+def pull_image(image_ref: str, *, endpoint: str | None = None) -> dict[str, Any]:
+    """让节点按 ref（可含 digest）拉取镜像（幂等；已在本地则返回 pulled=false）。"""
+    try:
+        response = httpx.post(
+            _url("/v1/images/pull", endpoint),
+            headers=_headers(),
+            params={"ref": image_ref},
+            timeout=600,
+        )
+    except httpx.HTTPError as exc:
+        raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc
+    _raise(response)
+    return response.json()
+
+
 def upsert_instance(
     metadata: dict[str, Any],
     *,

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import catalog, console, nodes, openapi_platform, platforms, sessions, templates
+from .routers import catalog, console, nodes, openapi_platform, platforms, registries, sessions, templates
 from .runtime_maintenance import maintenance_loop
 from .runtime_scheduler import scheduler_worker
 from .runtime_webhooks import webhook_loop
@@ -56,6 +56,7 @@ app.include_router(templates.router, prefix=settings.admin_prefix)
 app.include_router(console.router, prefix=settings.admin_prefix)
 app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)
+app.include_router(registries.router, prefix=settings.admin_prefix)
 # 节点侧：/api/v1/runtime/nodes/*（与 Agent 的 RUNTIME_CONTROL_URL 对齐）
 app.include_router(nodes.router, prefix=settings.api_prefix)
 # 业务平台开放 API（RS256 验签）

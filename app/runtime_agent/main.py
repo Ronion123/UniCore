@@ -148,6 +148,15 @@ def check_image(ref: str, _: None = Depends(require_agent_token)):
         raise HTTPException(exc.status_code, str(exc)) from exc
 
 
+@app.post("/v1/images/pull")
+def pull_image(ref: str, _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.pull_image(ref)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
 # ---------------------------------------------------------------------------
 # 实例生命周期
 # ---------------------------------------------------------------------------

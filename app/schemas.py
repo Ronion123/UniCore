@@ -65,6 +65,10 @@ class ImageVersionOut(ORM):
     digest: str | None = None
     size_bytes: int = 0
     os_release: str | None = None
+    registry_id: uuid.UUID | None = None
+    repository: str | None = None
+    arch: str | None = None
+    source: str = "manual"
     extras: dict[str, Any] = Field(default_factory=dict)
     desktop_user: str | None = None
     notes: str | None = None
@@ -535,3 +539,66 @@ class PlatformAvailabilityOut(BaseModel):
 class PlatformDeleteOut(BaseModel):
     session_no: str
     status: str
+
+
+# ============================ 镜像仓库（Registry v2 / Harbor）============================
+
+
+class RegistryCreateIn(BaseModel):
+    code: str = Field(min_length=2, max_length=40)
+    name: str = Field(min_length=1, max_length=120)
+    type: Literal["docker", "harbor", "oci"] = "docker"
+    endpoint: str = Field(min_length=1, max_length=300)
+    username: str | None = None
+    password: str | None = None
+    insecure: bool = False
+
+
+class RegistryUpdateIn(BaseModel):
+    code: str | None = Field(default=None, min_length=2, max_length=40)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    type: Literal["docker", "harbor", "oci"] | None = None
+    endpoint: str | None = Field(default=None, min_length=1, max_length=300)
+    username: str | None = None
+    password: str | None = None
+    insecure: bool | None = None
+
+
+class RegistryOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    type: str
+    endpoint: str
+    username: str | None = None
+    insecure: bool = False
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class RegistryListOut(BaseModel):
+    items: list[RegistryOut]
+    total: int
+
+
+class RegistryRepositoryOut(BaseModel):
+    registry_id: uuid.UUID
+    repositories: list[str]
+    total: int
+
+
+class RegistryRepositoryTagsOut(BaseModel):
+    registry_id: uuid.UUID
+    repository: str
+    tags: list[str]
+
+
+class RegistryImportIn(BaseModel):
+    repository: str = Field(min_length=1, max_length=300)
+    tag: str = Field(min_length=1, max_length=120)
+    image_name: str | None = Field(default=None, max_length=120)
+    version: str | None = Field(default=None, max_length=40)
+    description: str | None = None
+    arch: str | None = Field(default=None, max_length=64)
+    notes: str | None = None

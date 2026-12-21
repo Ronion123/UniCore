@@ -77,6 +77,26 @@ class RuntimeNode(Base, TimestampMixin):
 # ============================ 镜像目录 ============================
 
 
+class Registry(Base, TimestampMixin):
+    """镜像仓库（Docker Registry v2 / Harbor 兼容）。"""
+
+    __tablename__ = "registry"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    code: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="docker", server_default=text("'docker'")
+    )
+    endpoint: Mapped[str] = mapped_column(String(300), nullable=False)
+    username: Mapped[str | None] = mapped_column(String(120))
+    password: Mapped[str | None] = mapped_column(String(300))
+    insecure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default=text("'active'")
+    )
+
+
 class Image(Base, TimestampMixin):
     """镜像逻辑条目（一个名字下挂多个版本）。"""
 
@@ -110,6 +130,15 @@ class ImageVersion(Base, TimestampMixin):
     digest: Mapped[str | None] = mapped_column(String(80))
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     os_release: Mapped[str | None] = mapped_column(String(120))
+    # 镜像来源：registry_id + repository（仓库路径）+ arch + source（manual/registry）
+    registry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("registry.id", ondelete="SET NULL")
+    )
+    repository: Mapped[str | None] = mapped_column(String(300))
+    arch: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="manual", server_default=text("'manual'")
+    )
     # 引擎相关扩展字段（原 ros_distro / gazebo_version 收敛到这里）
     extras: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     desktop_user: Mapped[str | None] = mapped_column(String(40))
