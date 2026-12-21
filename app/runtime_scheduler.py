@@ -264,6 +264,15 @@ def _workspace_subdir(db: Session, instance: Instance) -> str:
     return f"instances/{instance.instance_no}"
 
 
+def _workspace_quota_gb(db: Session, instance: Instance) -> int:
+    """工作区磁盘配额（GB）：取 workspace.quota_gb（默认 20），至少 1 GB。"""
+    if instance.workspace_id is not None:
+        workspace = db.get(Workspace, instance.workspace_id)
+        if workspace is not None and int(workspace.quota_gb or 0) > 0:
+            return int(workspace.quota_gb)
+    return int(settings.runtime_workspace_quota_gb or 20)
+
+
 def _metadata(instance: Instance, workspace_subdir: str) -> dict:
     """传给 Agent 的实例创建参数。
 
@@ -278,6 +287,7 @@ def _metadata(instance: Instance, workspace_subdir: str) -> dict:
         "auto_run": True,
         "ttl_seconds": instance.ttl_seconds,
         "runtime_class": instance.runtime_class or "interactive_desktop",
+        "workspace_quota_gb": int(getattr(instance, "_workspace_quota_gb", None) or 0) or None,
     }
 
 
@@ -303,6 +313,8 @@ def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
         instance = db.get(Instance, instance_id)
         if instance is None or instance.status != CREATING:
             return "skipped"
+        quota = _workspace_quota_gb(db, instance)
+        instance._workspace_quota_gb = quota  # 传给 _metadata（不落库的临时属性）
         metadata = _metadata(instance, _workspace_subdir(db, instance))
         result = agent_upsert_instance(metadata, endpoint=candidate.endpoint)
         now = _now()

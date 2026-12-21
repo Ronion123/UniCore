@@ -14,6 +14,7 @@ from app.runtime_agent.service import (
     MANAGED_LABEL,
     INSTANCE_LABEL,
     RUNTIME_CLASS_LABEL,
+    WORKSPACE_SUBDIR_LABEL,
     AgentInstanceMeta,
     RuntimeAgentService,
     RuntimeAgentServiceError,
@@ -395,3 +396,84 @@ def test_upsert_without_lxcfs_still_pins_cpuset(tmp_path, monkeypatch):
     # 没有 lxcfs 目录时不挂 /proc 文件
     assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
     assert all(v["bind"] != "/proc/meminfo" for v in created["volumes"].values())
+
+
+# ---------------------------------------------------------------------------
+# 工作区卷（硬配额）：helper 调用 / 回退 / purge
+# ---------------------------------------------------------------------------
+
+
+def test_parse_helper_output_picks_last_json_line():
+    raw = "warning: something\n{\"status\":\"ok\",\"already\":false,\"quota_mb\":20480}\n"
+    assert RuntimeAgentService._parse_helper_output(raw) == {
+        "status": "ok",
+        "already": False,
+        "quota_mb": 20480,
+    }
+    assert RuntimeAgentService._parse_helper_output("no json here")["status"] == "error"
+
+
+def test_ensure_workspace_volume_passes_host_root_and_quota(tmp_path, monkeypatch):
+    service = _service(tmp_path, _FakeDocker())
+    calls: list[tuple] = []
+    monkeypatch.setattr(service, "_run_volume_helper", lambda *a, **k: calls.append(a) or {"status": "ok"})
+    result = service.ensure_workspace_volume("workspaces/ws_1", 30)
+    assert result == {"status": "ok"}
+    assert calls == [("ensure", str(tmp_path), "workspaces/ws_1", str(30 * 1024))]
+
+    service.ensure_workspace_volume("workspaces/ws_2", None)
+    assert calls[-1][3] == str(20 * 1024), "不传配额时用默认 20GB"
+
+
+def test_volume_helper_runs_privileged_once_with_rshared_root(tmp_path, monkeypatch):
+    fake = _FakeDocker()
+    runs: list[dict] = []
+
+    def _run(image, **kwargs):
+        runs.append({"image": image, **kwargs})
+        return b'{"status":"ok","already":false}'
+
+    fake.containers.run = _run  # type: ignore[method-assign]
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr("app.runtime_agent.service.settings.runtime_workspace_volume_helper_image", "unicore/volume-helper:local")
+    monkeypatch.setattr(service, "_volume_helper_available", lambda: True)
+    out = service.ensure_workspace_volume("workspaces/ws_1", 20)
+    assert out["status"] == "ok"
+    assert len(runs) == 1
+    run = runs[0]
+    assert run["privileged"] is True
+    assert run["pid_mode"] == "host"
+    assert run["command"] == ["ensure", str(tmp_path), "workspaces/ws_1", str(20 * 1024)]
+    # 宿主数据根以 rshared 传入，helper 在宿主机新建的 loop 挂载才能传播回 Agent
+    assert run["volumes"][str(tmp_path)] == {"bind": str(tmp_path), "mode": "rshared"}
+
+
+def test_upsert_falls_back_to_plain_dir_when_helper_unavailable(tmp_path, monkeypatch):
+    service = _service(tmp_path, _FakeDocker())
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: None)
+    monkeypatch.setattr(service, "_volume_helper_available", lambda: False)
+    result = service.upsert(_meta())
+    assert result["workspace_volume"] == "fallback"
+    workspace = service._safe_workspace(WORKSPACE_SUBDIR)
+    assert workspace.is_dir()
+    created = service.client.containers.created[0]
+    assert created["labels"][WORKSPACE_SUBDIR_LABEL] == WORKSPACE_SUBDIR
+    assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
+
+
+def test_delete_purge_uses_destroy_when_volume_label_present(tmp_path, monkeypatch):
+    labels = {INSTANCE_LABEL: INSTANCE_ID, MANAGED_LABEL: "true", WORKSPACE_SUBDIR_LABEL: WORKSPACE_SUBDIR}
+    existing = _FakeContainer(f"uc-{INSTANCE_ID}", status="running", labels=labels)
+    service = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing}))
+    calls: list[tuple] = []
+    monkeypatch.setattr(service, "destroy_workspace_volume", lambda sub: calls.append(("destroy", sub)) or {"status": "ok"})
+    service.delete(INSTANCE_ID, purge_workspace=True)
+    assert existing.removed is True
+    assert calls == [("destroy", WORKSPACE_SUBDIR)]
+
+    # 默认（不清工作区）不调用 destroy
+    existing2 = _FakeContainer(f"uc-{INSTANCE_ID}", status="running", labels=labels)
+    service2 = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing2}))
+    calls.clear()
+    service2.delete(INSTANCE_ID, purge_workspace=False)
+    assert calls == []

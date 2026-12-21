@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import secrets
 import shutil
@@ -27,7 +28,7 @@ from typing import Any
 
 import docker
 import httpx
-from docker.errors import APIError, ImageNotFound, NotFound
+from docker.errors import APIError, ContainerError, ImageNotFound, NotFound
 from pydantic import BaseModel, Field
 
 from ..config import settings
@@ -43,6 +44,7 @@ MANAGED_LABEL = "com.unicore.managed"
 INSTANCE_LABEL = "com.unicore.instance-id"
 RUNTIME_CLASS_LABEL = "com.unicore.runtime-class"
 AGENT_LABEL = "com.unicore.agent"
+WORKSPACE_SUBDIR_LABEL = "com.unicore.workspace-subdir"
 
 
 def cpuset_for_online_cpus(online: str, count: int) -> str | None:
@@ -96,6 +98,8 @@ class AgentInstanceMeta(BaseModel):
     ttl_seconds: int = 7200
     # interactive_desktop：KasmVNC 桌面；headless：不启动桌面，仅保留运行壳
     runtime_class: str = "interactive_desktop"
+    # 工作区磁盘配额（GB）；由控制面从 workspace.quota_gb 下发；不传用节点默认
+    workspace_quota_gb: int | None = Field(default=None, ge=1, le=1024)
 
 
 class AgentFileWriteIn(BaseModel):
@@ -143,6 +147,12 @@ class RuntimeAgentService:
         self.network = self._ensure_network()
         self._attach_self_to_network(self.network)
         self._reconnect_managed_containers()
+        # 节点/Agent 重启后把已格式化但未挂载的工作区卷重新挂回（helper 不可用则跳过）
+        if settings.runtime_workspace_volume_repair:
+            try:
+                self.repair_workspace_volumes()
+            except Exception:  # noqa: BLE001
+                pass
 
     # ------------------------------------------------------------------
     # docker network / managed containers
@@ -807,8 +817,16 @@ class RuntimeAgentService:
 
         workspace = self._safe_workspace(meta.workspace_subdir)
         host_workspace = self._host_workspace(meta.workspace_subdir)
-        workspace.mkdir(parents=True, exist_ok=True)
-        self._chown_workspace(workspace)
+        # 硬配额：每实例一块 fixed-size ext4 卷（loop 镜像），挂载在 <workspace> 上；
+        # helper 不可用（无特权/无镜像）时退化为普通目录 bind（旧行为）。
+        volume = self.ensure_workspace_volume(meta.workspace_subdir, meta.workspace_quota_gb)
+        volume_ok = bool(volume and volume.get("status") == "ok")
+        if not volume_ok:
+            workspace.mkdir(parents=True, exist_ok=True)
+            self._chown_workspace(workspace)
+        elif not workspace.exists():
+            # 理论上 helper 已创建挂载点；双保险
+            workspace.mkdir(parents=True, exist_ok=True)
 
         container_name = f"uc-{meta.instance_id}"
         headless = meta.runtime_class == "headless"
@@ -851,6 +869,7 @@ class RuntimeAgentService:
                     INSTANCE_LABEL: meta.instance_id,
                     MANAGED_LABEL: "true",
                     RUNTIME_CLASS_LABEL: meta.runtime_class,
+                    WORKSPACE_SUBDIR_LABEL: meta.workspace_subdir.replace("\\", "/").strip("/"),
                     **({AGENT_LABEL: self.agent_id} if self.agent_id else {}),
                 },
                 restart_policy={"Name": "no"},
@@ -879,6 +898,7 @@ class RuntimeAgentService:
             "container_name": container_name,
             "host_port": None,
             "reused": False,
+            "workspace_volume": (volume or {}).get("status", "fallback") if volume is not None else "fallback",
         }
 
     # -- 资源隔离：容器内 /proc 虚拟化（lxcfs）+ cpuset --------------------------------------
@@ -906,6 +926,105 @@ class RuntimeAgentService:
     def _online_cpus(self) -> str:
         """宿主机在线 CPU 列表（测试可覆盖）。"""
         return Path("/sys/devices/system/cpu/online").read_text(encoding="utf-8").strip()
+
+    # -- 工作区卷（硬配额）：每实例固定容量 ext4 loop 镜像 --------------------------------
+
+    def _host_volume_root(self) -> str:
+        """宿主机上的数据根目录（helper 在宿主机命名空间里看到 / 操作的路径）。"""
+        return self.host_root.rstrip("/")
+
+    def _volume_subdir(self, workspace_subdir: str) -> str:
+        """把控制面下发的 workspace_subdir（如 workspaces/ws_20261221_0002）转成卷相对路径。
+
+        Agent 内部 workspace 目录是 ``<root>/<subdir>/workspace``；卷目录同样是
+        ``<root>/<subdir>/volume.img`` + ``<root>/<subdir>/workspace``（挂载点）。
+        """
+        parts = Path(workspace_subdir).parts
+        if Path(workspace_subdir).is_absolute() or any(p == ".." for p in parts):
+            raise RuntimeAgentServiceError("非法 workspace 路径", status_code=422)
+        return workspace_subdir.replace("\\", "/").strip("/")
+
+    def _volume_helper_available(self) -> bool:
+        image = settings.runtime_workspace_volume_helper_image.strip()
+        if not image or os.name != "posix":
+            return False
+        try:
+            self.client.images.get(image)
+        except (ImageNotFound, NotFound):
+            return False
+        except APIError:
+            return False
+        return True
+
+    def _run_volume_helper(self, *args: str, timeout: int = 60) -> dict[str, Any] | None:
+        """以一次性 privileged 容器调用 helper（nsenter 进宿主机挂载命名空间）。
+
+        返回解析后的 JSON（如 ``{"status":"ok",...}``）；helper 镜像不存在/不可用 ⇒ None。
+        """
+        image = settings.runtime_workspace_volume_helper_image.strip()
+        if not self._volume_helper_available():
+            return None
+        host_root = self._host_volume_root()
+        # 与 Agent 容器内 /data/unicore 对应同一宿主路径；rshared 让 helper 在宿主机上
+        # 新建的 loop 挂载传播回 Agent（Agent 才能把 <workspace> bind 给新容器）。
+        volumes = {host_root: {"bind": host_root, "mode": "rshared"}}
+        try:
+            container = self.client.containers.run(
+                image,
+                command=list(args),
+                remove=True,
+                detach=False,
+                privileged=True,
+                pid_mode="host",
+                network_mode="none",
+                volumes=volumes,
+                stdout=True,
+                stderr=True,
+            )
+        except ContainerError as exc:
+            # helper 退出码非 0（如 busy 3 / 参数错 2）：尽量从其 stderr/stdout 解析 JSON
+            raw_bytes = exc.stderr if isinstance(exc.stderr, (bytes, bytearray)) else b""
+            text = raw_bytes.decode("utf-8", errors="replace")
+            parsed = self._parse_helper_output(text)
+            if parsed.get("status") == "error" and "busy" in text.lower():
+                parsed["status"] = "busy"
+            return parsed
+        except (APIError, NotFound) as exc:
+            return {"status": "error", "message": f"helper 调用失败：{exc}"}
+        raw = container.decode("utf-8", errors="replace") if isinstance(container, (bytes, bytearray)) else str(container)
+        return self._parse_helper_output(raw)
+
+    @staticmethod
+    def _parse_helper_output(raw: str) -> dict[str, Any]:
+        for line in reversed(raw.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    data = json.loads(line)
+                    if isinstance(data, dict):
+                        return data
+                except ValueError:
+                    continue
+        return {"status": "error", "message": raw.strip()[-300:] or "helper 无输出"}
+
+    def ensure_workspace_volume(self, workspace_subdir: str, quota_gb: int | None = None) -> dict[str, Any] | None:
+        """挂载每实例 fixed-size ext4 卷（幂等）。helper 不可用 ⇒ None（退化为普通目录 bind）。"""
+        sub = self._volume_subdir(workspace_subdir)
+        quota = int(quota_gb or settings.runtime_workspace_quota_gb or 20)
+        quota_mb = max(64, quota * 1024)
+        result = self._run_volume_helper("ensure", self._host_volume_root(), sub, str(quota_mb))
+        return result
+
+    def release_workspace_volume(self, workspace_subdir: str) -> dict[str, Any] | None:
+        sub = self._volume_subdir(workspace_subdir)
+        return self._run_volume_helper("release", self._host_volume_root(), sub)
+
+    def destroy_workspace_volume(self, workspace_subdir: str) -> dict[str, Any] | None:
+        sub = self._volume_subdir(workspace_subdir)
+        return self._run_volume_helper("destroy", self._host_volume_root(), sub)
+
+    def repair_workspace_volumes(self) -> dict[str, Any] | None:
+        return self._run_volume_helper("repair-all", self._host_volume_root())
 
     def get(self, instance_id: str) -> dict[str, Any]:
         try:
@@ -959,11 +1078,27 @@ class RuntimeAgentService:
                 container.remove(force=True)
             except (APIError, NotFound) as exc:
                 raise RuntimeAgentServiceError(f"删除容器失败：{exc}", status_code=503) from exc
-        if purge_workspace:
+        if not purge_workspace:
+            return
+        # 有卷时：卸载并删除卷目录（数据+配额一起清）；helper 不可用/旧实例再退化为删目录
+        subdir: str | None = None
+        if container is not None:
+            subdir = ((getattr(container, "labels", None) or {}).get(WORKSPACE_SUBDIR_LABEL)) or None
+        destroyed = False
+        if subdir:
             try:
-                shutil.rmtree(self._instance_workspace(instance_id), ignore_errors=True)
+                result = self.destroy_workspace_volume(subdir)
+                destroyed = bool(result and result.get("status") == "ok")
             except RuntimeAgentServiceError:
-                pass
+                destroyed = False
+        if not destroyed:
+            target = self._instance_workspace(instance_id)
+            if subdir:
+                try:
+                    target = self._safe_workspace(subdir)
+                except RuntimeAgentServiceError:
+                    pass
+            shutil.rmtree(target, ignore_errors=True)
 
     def vnc_target(self, instance_id: str) -> tuple[str, int]:
         container = self._container(instance_id)

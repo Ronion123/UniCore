@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     # 用 cpuset 把容器绑定到前 N 个核（N = 实例 CPU 限额），使容器内 nproc / cpuinfo 反映限额；
     # 真正的 CPU 上限仍由 cgroup cpu.max（nano_cpus）强制
     runtime_cpu_pinning: bool = True
+    # 工作区卷（硬配额）：每实例一块 loop 镜像（ext4，容量 = workspace.quota_gb），
+    # 容器内 df -h /workspace 显示固定容量、写满 ENOSPC。由一次性 privileged helper 容器
+    # 在宿主机挂载命名空间里创建/挂载；留空或 helper 镜像不存在时退化为普通目录 bind。
+    runtime_workspace_volume_helper_image: str = "unicore/volume-helper:local"
+    # 默认配额（GB）；不传 quota 时使用（与 DB workspace.quota_gb 默认 20 一致）
+    runtime_workspace_quota_gb: int = 20
+    # 是否在 Agent 启动时把已存在但未挂载的卷重新挂回
+    runtime_workspace_volume_repair: bool = True
 
     # 规格默认值
     runtime_default_ttl_minutes: int = 120

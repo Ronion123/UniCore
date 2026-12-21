@@ -105,9 +105,15 @@ def test_dispatch_metadata_carries_runtime_class():
         memory_mb=4096,
         ttl_seconds=600,
         runtime_class="headless",
+        _workspace_quota_gb=None,
     )
     metadata = _metadata(instance, "instances/uc-i-0001")
     assert metadata["runtime_class"] == "headless"
     # Agent 侧容器标识 = 实例 ID
     assert metadata["instance_id"] == str(instance.id)
     assert metadata["workspace_subdir"] == "instances/uc-i-0001"
+    # 未显式给配额 → None（Agent 用自身默认 20GB）
+    assert metadata["workspace_quota_gb"] is None
+
+    instance._workspace_quota_gb = 30
+    assert _metadata(instance, "instances/uc-i-0001")["workspace_quota_gb"] == 30
