@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     # 维护循环
     runtime_maintenance_seconds: int = 30
     runtime_reconcile_grace_seconds: int = 120
+    # 容器丢失后自动重建的最大次数（0 = 禁用自动重建，保持原「置失败」行为）
+    runtime_rebuild_max_attempts: int = 3
     runtime_auto_close_idle: bool = True
     runtime_idle_timeout_seconds: int = 300
     runtime_idle_grace_seconds: int = 90

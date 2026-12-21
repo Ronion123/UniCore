@@ -270,6 +270,10 @@ class Instance(Base, TimestampMixin):
     placement_attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    # 容器丢失后由对账重建的次数（超过上限则置 failed，避免无限重建）
+    rebuild_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     ttl_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=7200)
     # TTL 的执行字段（创建时从 session.expires_at 复制；暂停 TTL 时跳过回收）
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -52,6 +52,11 @@ def _instance(**overrides):
         "memory_mb_request": 8192,
         "stopped_at": None,
         "last_error": None,
+        "rebuild_attempts": 0,
+        "runtime_ref": "uc-abc",
+        "queued_at": None,
+        "scheduled_at": None,
+        "started_at": now - timedelta(minutes=8),
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -96,9 +101,12 @@ def test_reconcile_updates_missing_and_stopped_instances(monkeypatch):
     removed = []
     monkeypatch.setattr(maintenance, "agent_delete_instance", lambda sid, **_: removed.append(sid))
     result = maintenance.reconcile(db)
-    assert missing.status == "failed"
+    # 丢失容器（running）现在自动重建（重排队），不再直接判失败
+    assert missing.status == "queued"
+    assert missing.rebuild_attempts == 1
     assert stopped.status == "stopped"
-    assert result["stopped"] == 2
+    assert result["rebuilt"] == 1
+    assert result["stopped"] == 1
     # A stopped DB row no longer owns a running container; the stale container
     # is removed in the same sweep.
     assert result["orphans_removed"] == 1
@@ -118,6 +126,62 @@ def test_reconcile_removes_orphan_agent_container(monkeypatch):
     result = maintenance.reconcile(db)
     assert result["orphans_removed"] == 1
     assert removed == [orphan_id]
+
+
+def test_reconcile_requeues_missing_running_container(monkeypatch):
+    """running 实例容器丢失 → 重排队重建，工作区/节点分配释放，事件记 rebuild。"""
+    inst = _instance(status="running", node_id=uuid.uuid4())
+    db = _FakeDb([inst])
+    events = []
+    monkeypatch.setattr(
+        maintenance, "agent_list_instances", lambda **_: []
+    )
+    monkeypatch.setattr(
+        maintenance, "record_event",
+        lambda db_, iid, kind, payload=None, **_: events.append((iid, kind, payload)),
+    )
+    monkeypatch.setattr(maintenance, "release_node", lambda db_, nid, cpu, mem: None)
+    result = maintenance.reconcile(db)
+    assert inst.status == "queued"
+    assert inst.rebuild_attempts == 1
+    assert inst.node_id is None
+    assert inst.runtime_ref is None
+    assert "重建" in (inst.last_error or "")
+    assert result["rebuilt"] == 1
+    assert result["stopped"] == 0
+    assert any(e[1] == "reconcile" and e[2].get("action") == "rebuild" for e in events)
+
+
+def test_reconcile_rebuild_exhausted_fails(monkeypatch):
+    """重建次数达上限后不再重建，置 failed 并关闭会话。"""
+    from app.config import settings
+
+    inst = _instance(status="running", rebuild_attempts=int(settings.runtime_rebuild_max_attempts))
+    db = _FakeDb([inst])
+    monkeypatch.setattr(maintenance, "agent_list_instances", lambda **_: [])
+    closed = []
+    monkeypatch.setattr(
+        maintenance, "_maybe_close_session",
+        lambda db_, i, reason: closed.append((i.id, reason)),
+    )
+    result = maintenance.reconcile(db)
+    assert inst.status == "failed"
+    assert result["rebuilt"] == 0
+    assert result["stopped"] == 1
+    assert closed == [(inst.id, "failed")]
+
+
+def test_reconcile_rebuild_disabled_keeps_failed(monkeypatch):
+    """配置 runtime_rebuild_max_attempts=0 时保持原 failed 行为。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "runtime_rebuild_max_attempts", 0)
+    inst = _instance(status="running")
+    db = _FakeDb([inst])
+    monkeypatch.setattr(maintenance, "agent_list_instances", lambda **_: [])
+    result = maintenance.reconcile(db)
+    assert inst.status == "failed"
+    assert result["rebuilt"] == 0
 
 
 def test_reconcile_keeps_container_owned_by_another_node(monkeypatch):

@@ -155,7 +155,7 @@ def reconcile(db) -> dict[str, Any]:
     if not settings.runtime_multi_node:
         return _reconcile_endpoint(db, node_id=None, endpoint=None, label="default")
 
-    totals: dict[str, Any] = {"checked": 0, "expired": 0, "stopped": 0, "orphans_removed": 0, "errors": []}
+    totals: dict[str, Any] = {"checked": 0, "expired": 0, "stopped": 0, "rebuilt": 0, "orphans_removed": 0, "errors": []}
     legacy_active = int(
         db.scalar(
             select(func.count())
@@ -178,6 +178,7 @@ def reconcile(db) -> dict[str, Any]:
     for part in parts:
         totals["checked"] += part["checked"]
         totals["stopped"] += part["stopped"]
+        totals["rebuilt"] += part.get("rebuilt", 0)
         totals["orphans_removed"] += part["orphans_removed"]
         totals["errors"].extend(part["errors"])
     return totals
@@ -191,6 +192,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
             "checked": 0,
             "expired": 0,
             "stopped": 0,
+            "rebuilt": 0,
             "orphans_removed": 0,
             "errors": [f"{label}: {exc}"[:500]],
         }
@@ -210,6 +212,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
     instances = list(db.scalars(stmt).all())
     db_by_id = {str(instance.id): instance for instance in instances}
     stopped = 0
+    rebuilt = 0
     for instance in instances:
         if instance.status not in ACTIVE_STATUSES:
             continue
@@ -220,13 +223,46 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
         if agent_state is None:
             if now - instance.created_at < grace:
                 continue
+            # 只对"已经运行过"的实例做丢失重建；creating/starting 由调度器的
+            # dispatch 超时逻辑处理，避免创建过程中短暂看不到容器而误重建。
+            if instance.status != "running":
+                _release_allocation(db, instance)
+                instance.status = "failed"
+                instance.stopped_at = now
+                instance.last_error = f"Agent 对账（{label}）：容器不存在（可能被外部删除或 Agent 重启时丢失）"
+                record_event(db, instance.id, "reconcile", {"status": "failed", "reason": "container_missing", "node": label})
+                _maybe_close_session(db, instance, "failed")
+                stopped += 1
+                continue
+            # 容器丢失（如节点 docker 重启）：重新入队让调度器重建，而不是直接判失败。
+            # 工作区（workspace_id）保持不变，重建时 upsert 会复用同一卷与数据。
+            max_attempts = int(settings.runtime_rebuild_max_attempts)
+            attempts = int(getattr(instance, "rebuild_attempts", 0) or 0)
             _release_allocation(db, instance)
-            instance.status = "failed"
-            instance.stopped_at = now
-            instance.last_error = f"Agent 对账（{label}）：容器不存在（可能被外部删除或 Agent 重启时丢失）"
-            record_event(db, instance.id, "reconcile", {"status": "failed", "reason": "container_missing", "node": label})
-            _maybe_close_session(db, instance, "failed")
-            stopped += 1
+            if max_attempts > 0 and attempts < max_attempts:
+                instance.rebuild_attempts = attempts + 1
+                instance.status = "queued"
+                instance.runtime_ref = None
+                instance.queued_at = now
+                instance.scheduled_at = None
+                instance.started_at = None
+                instance.stopped_at = None
+                instance.last_error = f"Agent 对账（{label}）：容器丢失，自动重建（第 {attempts + 1}/{max_attempts} 次）"
+                record_event(
+                    db, instance.id, "reconcile",
+                    {"status": "queued", "reason": "container_missing", "action": "rebuild", "attempt": attempts + 1, "node": label},
+                )
+                rebuilt += 1
+            else:
+                instance.status = "failed"
+                instance.stopped_at = now
+                instance.last_error = f"Agent 对账（{label}）：容器不存在，重建次数已达上限（{attempts}/{max_attempts}）"
+                record_event(
+                    db, instance.id, "reconcile",
+                    {"status": "failed", "reason": "container_missing", "action": "rebuild_exhausted", "node": label},
+                )
+                _maybe_close_session(db, instance, "failed")
+                stopped += 1
             continue
         next_status = str(agent_state.get("status") or "")
         if next_status in ("stopped", "failed") and instance.status != next_status:
@@ -240,7 +276,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
             instance.status = "running"
             record_event(db, instance.id, "reconcile", {"status": "running", "node": label})
             stopped += 1
-    if stopped:
+    if stopped or rebuilt:
         db.commit()
 
     removed = 0
@@ -270,6 +306,7 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
         "checked": len(instances),
         "expired": 0,
         "stopped": stopped,
+        "rebuilt": rebuilt,
         "orphans_removed": removed,
         "errors": errors,
     }

@@ -31,6 +31,7 @@
 | 容器隔离增强 | **2026-12-21 已上线**：① 资源视图 — lxcfs 虚拟 `/proc` + cpuset 让容器内 `free -h`/`nproc` 显示自身限额（[008](<./docs/runbooks/008-容器资源视图隔离-lxcfs与cpuset.md>)）；② 工作区硬配额 — 每实例 ext4 loop 卷（`workspace.quota_gb`，默认 20G），`df -h /workspace` 显示固定容量、写满 ENOSPC（[009](<./docs/runbooks/009-工作区磁盘配额-loop卷.md>)） |
 | 启动项入口 + 文件管理 | **2026-12-21 已上线**：启动项支持 `access_mode=vnc/http/none`、`mount_path`、`command`、`env`；Agent 通用 HTTP+WS 反代（code-server 网页入口已跑通）；控制面文件代理 + 控制台「文件」页签（[010](<./docs/runbooks/010-启动项入口与文件管理.md>)） |
 | 镜像仓库对接 | **2026-12-21 已上线**：Docker Registry v2 / Harbor 兼容（`app/runtime_registry.py`）——控制台接入/验证/浏览仓库标签、按 digest 幂等导入为镜像版本、Agent 按 digest 预拉；22.244 本地 `registry:2` 全链路验证（[011](<./docs/runbooks/011-镜像仓库对接.md>)） |
+| 容器丢失自动重建 | **2026-12-21 已上线**：对账检测 `running` 实例容器丢失 → 重排队 → 调度器重建（`rebuild_attempts` 限次，默认 3）；22.244 杀容器后数秒恢复验证（[012](<./docs/runbooks/012-容器丢失自动重建.md>)） |
 
 ---
 
