@@ -222,6 +222,12 @@ class Instance(Base, TimestampMixin):
         String(24), nullable=False, default="interactive_desktop",
         server_default=text("'interactive_desktop'"),
     )
+    # 入口快照（创建会话时从模板发布版本复制）：vnc / http / none
+    access_mode: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="vnc", server_default=text("'vnc'")
+    )
+    access_port: Mapped[int | None] = mapped_column(Integer)
+    access_path: Mapped[str | None] = mapped_column(String(200))
     quota_units: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("workspace.id", ondelete="SET NULL")
@@ -340,6 +346,27 @@ class TemplateRelease(Base, TimestampMixin):
     runtime_class: Mapped[str] = mapped_column(
         String(24), nullable=False, default="interactive_desktop",
         server_default=text("'interactive_desktop'"),
+    )
+    # 入口类型：vnc（KasmVNC 桌面）/ http（code-server 等网页）/ none（无入口）
+    access_mode: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="vnc", server_default=text("'vnc'")
+    )
+    # http 入口的容器内端口（vnc 固定 6901，无需填）
+    access_port: Mapped[int | None] = mapped_column(Integer)
+    # http 入口根路径（可选，如 /code）
+    access_path: Mapped[str | None] = mapped_column(String(200))
+    # 工作区挂载点：默认 /workspace；可配 /home/coder/project 等
+    mount_path: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="/workspace", server_default=text("'/workspace'")
+    )
+    # http / none 入口的自定义启动命令（JSON 数组或字符串；空 = 镜像默认入口）
+    command: Mapped[list | str | None] = mapped_column(JSONB)
+    # 额外环境变量（只允许字符串值）
+    env: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    # http 入口就绪探测路径 / 超时
+    probe_path: Mapped[str | None] = mapped_column(String(200))
+    probe_timeout_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default=text("60")
     )
     allow_reset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     notes: Mapped[str | None] = mapped_column(Text)

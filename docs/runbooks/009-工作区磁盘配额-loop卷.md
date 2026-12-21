@@ -87,11 +87,13 @@ helper 在宿主机 mount `loop -> .../workspace` 后，Agent 容器（bind 同�
 
 ## 4. 已知边界
 
-1. **loop 设备数**：当前 `max_loop=8`，snap 占 3 → **同时约 5 个卷**（每实例一个）。超过后 `ensure` 报 `no free loop device`（会回退普通目录？——当前实现：`_run_volume_helper` 收到 error → `ensure` 返回 `{"status":"error"}` → `volume_ok=False` → 回退普通目录，不阻断创建；但那样就没有配额）。**多实例 >5 前要扩展 loop**（`mknod /dev/loopN` 或 `max_loop=64`）。当前单节点演示够用。
+1. **loop 设备不是硬上限**：`losetup -f --show` 会自动分配空闲 loop 设备，超过初始设备数（`max_loop=8`）时由 udev/内核自动 `mknod` 创建（22.244 实测 `/dev/loop8..12` 已自动出现且可 attach）。因此**卷并发上限由内存/CPU 决定，不由 loop 设备数决定**，无需手动扩展。
 2. 卷容量显示为约 `quota`（20G → 19.5G 可用；128M → 104M）：ext4 元数据 + `-m 0`；这是正常 ext4 开销，不是泄漏。
 3. `/`（overlay）仍是宿主 3.6T：容器可写层（`/root`、`/tmp` 非 tmpfs 部分）不限额；要限制需改 Docker 存储驱动（XFS project quota 等），**当前不做**；约定数据都放 `/workspace`。
 4. 节点重启后：loop 关联丢失但镜像文件在；Agent 启动 `repair-all` 重新挂回（安全）。若 Agent 未运行时容器在跑（理论上不会），挂回前会在宿主机层面短暂看到空挂载点。
 5. 旧（bind 时代）工作区 `ws_20261218_*` / `ws_20261221_0001`：没有 `volume.img`，保持普通目录；下次用其创建实例前若想升级为卷，`ensure` 会把旧文件复制进新卷（代码已处理）。
+
+> 补充（2026-12-21）：`/dev/loop0..12` 已存在（0-2 被 snap 占用，其余为 workspace 卷），`mknod`/`losetup -f` 均正常，无 `max_loop` 硬限制。
 
 ## 5. 部署步骤（已在 22.244 执行）
 

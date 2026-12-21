@@ -4,7 +4,7 @@ set -euo pipefail
 cd /data/unicore
 set -a; . ./unicore.env; set +a
 IMAGE="${UC_IMAGE:-unicore/api:local}"
-ALLOWED="alpine:latest,embodied-sim/runtime-ros2:humble-course-classic"
+ALLOWED="alpine:latest,embodied-sim/runtime-ros2:humble-course-classic,codercom/code-server:latest"
 docker network inspect unicore-net >/dev/null 2>&1 || docker network create unicore-net
 docker network inspect unicore-runtime >/dev/null 2>&1 || docker network create unicore-runtime
 docker rm -f unicore-console unicore-agent unicore-control >/dev/null 2>&1 || true

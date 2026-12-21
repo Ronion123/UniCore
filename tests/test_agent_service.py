@@ -15,6 +15,10 @@ from app.runtime_agent.service import (
     INSTANCE_LABEL,
     RUNTIME_CLASS_LABEL,
     WORKSPACE_SUBDIR_LABEL,
+    ACCESS_MODE_LABEL,
+    ACCESS_PORT_LABEL,
+    ACCESS_PATH_LABEL,
+    PROBE_PATH_LABEL,
     AgentInstanceMeta,
     RuntimeAgentService,
     RuntimeAgentServiceError,
@@ -477,3 +481,101 @@ def test_delete_purge_uses_destroy_when_volume_label_present(tmp_path, monkeypat
     calls.clear()
     service2.delete(INSTANCE_ID, purge_workspace=False)
     assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# 启动项入口：access_mode（vnc / http / none）+ mount_path / command / env
+# ---------------------------------------------------------------------------
+
+
+def test_effective_access_mode_defaults_and_explicit():
+    assert AgentInstanceMeta(instance_id="x", image="i", workspace_subdir="w", access_mode="http").access_mode == "http"
+    from app.runtime_agent.service import RuntimeAgentService
+
+    assert RuntimeAgentService._effective_access_mode(_meta(runtime_class="interactive_desktop")) == "vnc"
+    assert RuntimeAgentService._effective_access_mode(_meta(runtime_class="headless")) == "none"
+    assert RuntimeAgentService._effective_access_mode(_meta(access_mode="http")) == "http"
+    assert RuntimeAgentService._effective_access_mode(_meta(access_mode="none")) == "none"
+    assert RuntimeAgentService._effective_access_mode(_meta(access_mode="vnc")) == "vnc"
+
+
+def test_normalize_command_forms():
+    from app.runtime_agent.service import _normalize_command
+
+    assert _normalize_command(None) is None
+    assert _normalize_command("") is None
+    assert _normalize_command("  ") is None
+    assert _normalize_command("code-server --bind-addr 0.0.0.0:8080 .") == "code-server --bind-addr 0.0.0.0:8080 ."
+    assert _normalize_command(["code-server", "--bind-addr", "0.0.0.0:8080"]) == ["code-server", "--bind-addr", "0.0.0.0:8080"]
+    assert _normalize_command(["", "  "]) is None
+
+
+def test_upsert_http_entry_uses_access_labels_mount_path_and_probe(tmp_path, monkeypatch):
+    """http 入口：不等待 KasmVNC，等 HTTP 探测；挂载点/环境变量/命令按启动项生效。"""
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    waited: list[tuple] = []
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: (_ for _ in ()).throw(AssertionError("http 入口不应等待 KasmVNC")))
+    monkeypatch.setattr(service, "_wait_http", lambda *a, **k: waited.append(a))
+    monkeypatch.setattr(service, "_volume_helper_available", lambda: False)
+    service.upsert(
+        _meta(
+            access_mode="http",
+            access_port=8080,
+            access_path="/code",
+            mount_path="/home/coder/project",
+            command=["code-server", "--bind-addr", "0.0.0.0:8080", "."],
+            env={"CODE_SERVER_LOG": "info", "DISPLAY": "should-not-override"},
+            probe_path="/healthz",
+            probe_timeout_seconds=30,
+        )
+    )
+    created = fake.containers.created[0]
+    assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/home/coder/project"
+    assert created["command"] == ["code-server", "--bind-addr", "0.0.0.0:8080", "."]
+    assert created["environment"]["CODE_SERVER_LOG"] == "info"
+    # 平台注入的关键变量（DISPLAY）不能被启动项 env 覆盖
+    assert created["environment"]["DISPLAY"] == ":1"
+    labels = created["labels"]
+    assert labels[ACCESS_MODE_LABEL] == "http"
+    assert labels[ACCESS_PORT_LABEL] == "8080"
+    assert labels[ACCESS_PATH_LABEL] == "/code"
+    assert labels[PROBE_PATH_LABEL] == "/healthz"
+    # 等待 HTTP 探测（实例 id, 端口, 探测路径, 超时）
+    assert waited == [(INSTANCE_ID, 8080, "/healthz", 30)]
+
+
+def test_upsert_vnc_waits_kasmvnc_and_keeps_workspace_mount(tmp_path, monkeypatch):
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    waited: list[tuple] = []
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: waited.append(a))
+    monkeypatch.setattr(service, "_volume_helper_available", lambda: False)
+    service.upsert(_meta(access_mode="vnc", mount_path="/workspace"))
+    created = fake.containers.created[0]
+    assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
+    assert waited == [(INSTANCE_ID,)]
+    assert created["command"] is None
+    assert created["entrypoint"] is None
+
+
+def test_upsert_none_entry_uses_sleep_shell(tmp_path, monkeypatch):
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr(service, "_volume_helper_available", lambda: False)
+    service.upsert(_meta(access_mode="none"))
+    created = fake.containers.created[0]
+    assert created["entrypoint"] == ["/bin/sh", "-c", "exec sleep infinity"]
+    assert created["labels"][ACCESS_MODE_LABEL] == "none"
+
+
+def test_http_target_rejects_non_http_instance(tmp_path):
+    existing = _FakeContainer(
+        f"uc-{INSTANCE_ID}",
+        status="running",
+        labels={ACCESS_MODE_LABEL: "vnc"},
+    )
+    service = _service(tmp_path, _FakeDocker({f"uc-{INSTANCE_ID}": existing}))
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.http_target(INSTANCE_ID)
+    assert exc.value.status_code == 409

@@ -203,3 +203,131 @@ def diagnostics(instance_id: str, *, endpoint: str | None = None) -> dict[str, A
         raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc
     _raise(response)
     return response.json()
+
+
+# ---------------------------------------------------------------------------
+# 工作区文件（转发到 Agent 的 9 个文件 API）
+# ---------------------------------------------------------------------------
+
+
+def list_files(instance_id: str, *, path: str = "", endpoint: str | None = None) -> dict[str, Any]:
+    response = httpx.get(
+        _url(f"/v1/instances/{instance_id}/files", endpoint),
+        headers=_headers(),
+        params={"path": path},
+        timeout=20,
+    )
+    _raise(response)
+    return response.json()
+
+
+def download_file(instance_id: str, *, path: str, endpoint: str | None = None) -> httpx.Response:
+    response = httpx.get(
+        _url(f"/v1/instances/{instance_id}/files/download", endpoint),
+        headers=_headers(),
+        params={"path": path},
+        timeout=60,
+    )
+    _raise(response)
+    return response
+
+
+def upload_file(
+    instance_id: str,
+    *,
+    dir_path: str,
+    filename: str,
+    data: bytes,
+    overwrite: bool = False,
+    endpoint: str | None = None,
+) -> dict[str, Any]:
+    response = httpx.post(
+        _url(f"/v1/instances/{instance_id}/files/upload", endpoint),
+        headers=_headers(),
+        files={"file": (filename, data, "application/octet-stream")},
+        data={"dir_path": dir_path, "overwrite": "true" if overwrite else "false"},
+        timeout=120,
+    )
+    _raise(response)
+    return response.json()
+
+
+def read_file_content(instance_id: str, *, path: str, endpoint: str | None = None) -> dict[str, Any]:
+    response = httpx.get(
+        _url(f"/v1/instances/{instance_id}/files/content", endpoint),
+        headers=_headers(),
+        params={"path": path},
+        timeout=20,
+    )
+    _raise(response)
+    return response.json()
+
+
+def write_file_content(
+    instance_id: str,
+    *,
+    path: str,
+    content: str,
+    expected_sha256: str | None = None,
+    endpoint: str | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"path": path, "content": content}
+    if expected_sha256:
+        body["expected_sha256"] = expected_sha256
+    response = httpx.put(
+        _url(f"/v1/instances/{instance_id}/files/content", endpoint),
+        headers=_headers(),
+        json=body,
+        timeout=30,
+    )
+    _raise(response)
+    return response.json()
+
+
+def make_directory(instance_id: str, *, path: str, endpoint: str | None = None) -> dict[str, Any]:
+    response = httpx.post(
+        _url(f"/v1/instances/{instance_id}/files/mkdir", endpoint),
+        headers=_headers(),
+        json={"path": path},
+        timeout=20,
+    )
+    _raise(response)
+    return response.json()
+
+
+def create_file(instance_id: str, *, path: str, content: str = "", endpoint: str | None = None) -> dict[str, Any]:
+    response = httpx.post(
+        _url(f"/v1/instances/{instance_id}/files/new", endpoint),
+        headers=_headers(),
+        json={"path": path, "content": content},
+        timeout=20,
+    )
+    _raise(response)
+    return response.json()
+
+
+def rename_path(
+    instance_id: str, *, path: str, new_name: str, endpoint: str | None = None
+) -> dict[str, Any]:
+    response = httpx.post(
+        _url(f"/v1/instances/{instance_id}/files/rename", endpoint),
+        headers=_headers(),
+        json={"path": path, "new_name": new_name},
+        timeout=20,
+    )
+    _raise(response)
+    return response.json()
+
+
+def delete_path(
+    instance_id: str, *, path: str = "", recursive: bool = False, endpoint: str | None = None
+) -> None:
+    response = httpx.delete(
+        _url(f"/v1/instances/{instance_id}/files", endpoint),
+        headers=_headers(),
+        params={"path": path, "recursive": "true" if recursive else "false"},
+        timeout=30,
+    )
+    if response.status_code == 404:
+        return
+    _raise(response)

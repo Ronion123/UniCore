@@ -17,6 +17,8 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import File as FileField, Form, UploadFile
+from fastapi.responses import Response as FastAPIResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -30,6 +32,14 @@ from ..runtime_sessions import (
     create_session,
     delete_session,
     get_session_row,
+    instance_file_content,
+    instance_file_delete,
+    instance_file_mkdir,
+    instance_file_new,
+    instance_file_rename,
+    instance_file_upload,
+    instance_file_write,
+    instance_files,
     instance_logs,
     issue_access,
     restart_session,
@@ -206,3 +216,130 @@ def logs_session_endpoint(
     except SessionError as exc:
         raise _error(exc) from exc
     return LogsOut.model_validate(payload)
+
+
+# ---------------------------------------------------------------------------
+# 工作区文件（管理端转发到实例所在节点的 Agent）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{session_no}/files")
+def files_list_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(default=""),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_files(db, session_no, instance_no=instance_no, path=path)
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/{session_no}/files/content")
+def files_content_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_file_content(db, session_no, instance_no=instance_no, path=path)
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.put("/{session_no}/files/content")
+def files_write_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(...),
+    content: str = Form(...),
+    expected_sha256: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_file_write(
+            db, session_no, instance_no=instance_no, path=path, content=content,
+            expected_sha256=expected_sha256,
+        )
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/{session_no}/files/mkdir")
+def files_mkdir_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_file_mkdir(db, session_no, instance_no=instance_no, path=path)
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/{session_no}/files/new")
+def files_new_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(...),
+    content: str = Form(default=""),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_file_new(db, session_no, instance_no=instance_no, path=path, content=content)
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/{session_no}/files/rename")
+def files_rename_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(...),
+    new_name: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    try:
+        return instance_file_rename(db, session_no, instance_no=instance_no, path=path, new_name=new_name)
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/{session_no}/files", status_code=204)
+def files_delete_endpoint(
+    session_no: str,
+    instance_no: str | None = Query(default=None),
+    path: str = Query(default=""),
+    recursive: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    try:
+        instance_file_delete(db, session_no, instance_no=instance_no, path=path, recursive=recursive)
+    except SessionError as exc:
+        raise _error(exc) from exc
+    return Response(status_code=204)
+
+
+@router.post("/{session_no}/files/upload")
+def files_upload_endpoint(
+    session_no: str,
+    file: UploadFile = FileField(...),
+    instance_no: str | None = Form(default=None),
+    dir_path: str = Form(default=""),
+    overwrite: bool = Form(default=False),
+    db: Session = Depends(get_db),
+):
+    try:
+        data = file.file.read()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"读取上传文件失败：{exc}") from exc
+    try:
+        return instance_file_upload(
+            db, session_no, instance_no=instance_no, dir_path=dir_path,
+            filename=file.filename or "unnamed", data=data, overwrite=overwrite,
+        )
+    except SessionError as exc:
+        raise _error(exc) from exc

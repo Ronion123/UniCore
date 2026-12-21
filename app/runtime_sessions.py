@@ -30,17 +30,25 @@ from .models import (
 )
 from .runtime_agent_client import (
     RuntimeAgentError,
+    create_file as agent_create_file,
     delete_instance as agent_delete_instance,
+    delete_path as agent_delete_path,
+    list_files as agent_list_files,
+    make_directory as agent_make_directory,
     read_logs as agent_read_logs,
+    read_file_content as agent_read_file_content,
+    rename_path as agent_rename_path,
     restart_instance as agent_restart_instance,
     start_instance as agent_start_instance,
     stop_instance as agent_stop_instance,
+    upload_file as agent_upload_file,
+    write_file_content as agent_write_file_content,
 )
 from .runtime_events import record_event
 from .runtime_nodes import allocate as allocate_node, release as release_node
 from .runtime_platforms import PlatformQuotaError, reserve_platform
 from .runtime_quota import actor_key, reserve
-from .runtime_security import build_vnc_url, sign_access_token
+from .runtime_security import build_vnc_url, build_web_url, sign_access_token
 from .runtime_templates import TemplateError, get_release, get_template, is_authorized, resolve_release
 
 ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
@@ -207,6 +215,15 @@ def create_session(
 
     # 2) 运行时形态与默认规格
     resolved_class = runtime_class or (release.runtime_class if release else "interactive_desktop")
+    # 入口快照：从模板发布版本复制；无模板时按 runtime_class 推断
+    if release is not None and getattr(release, "access_mode", None):
+        resolved_access = str(release.access_mode)
+        access_port = int(release.access_port) if release.access_port else (8080 if resolved_access == "http" else None)
+        access_path = (release.access_path or "").strip() or None
+    else:
+        resolved_access = "vnc" if resolved_class == "interactive_desktop" else "none"
+        access_port = 8080 if resolved_access == "http" else None
+        access_path = None
 
     # 3) 镜像
     if release is not None:
@@ -290,6 +307,9 @@ def create_session(
         cpu_request=resolved_cpu,
         memory_mb_request=resolved_mem,
         runtime_class=resolved_class,
+        access_mode=resolved_access,
+        access_port=access_port,
+        access_path=access_path,
         quota_units=1,
         workspace_id=workspace.id,
         status="queued",
@@ -444,13 +464,16 @@ def delete_session(
 def issue_access(
     db: Session, session_no: str, *, instance_no: str | None = None
 ) -> dict[str, object]:
-    """签发一次性桌面访问票据，返回 VNC URL。"""
+    """签发一次性访问票据，返回桌面（VNC）或网页（HTTP）入口 URL。"""
     session = get_session_row(db, session_no)
     instance = _pick_instance(db, session, instance_no)
     if instance.status != "running":
         raise SessionError("实例未在运行，无法访问", status_code=409)
-    if instance.runtime_class == "headless":
-        raise SessionError("无头实例没有桌面入口", status_code=409)
+    access_mode = getattr(instance, "access_mode", None) or (
+        "none" if instance.runtime_class == "headless" else "vnc"
+    )
+    if access_mode == "none":
+        raise SessionError("该实例没有可进入的入口（access_mode=none）", status_code=409)
     node_name = None
     if settings.runtime_multi_node and instance.node_id is not None:
         node = db.get(RuntimeNode, instance.node_id)
@@ -462,6 +485,14 @@ def issue_access(
         subject=session.external_user_id,
     )
     now = _now()
+    if access_mode == "http":
+        return {
+            "session_no": session.session_no,
+            "instance_no": instance.instance_no,
+            "kind": "web",
+            "url": build_web_url(instance.id, token, node_name, getattr(instance, "access_path", None)),
+            "expires_at": now + timedelta(seconds=settings.runtime_access_ttl_seconds),
+        }
     return {
         "session_no": session.session_no,
         "instance_no": instance.instance_no,
@@ -488,3 +519,133 @@ def instance_logs(
         "size": int(payload.get("size") or 0),
         "truncated": bool(payload.get("truncated", False)),
     }
+
+
+# ---------------------------------------------------------------------------
+# 工作区文件（转发到实例所在节点的 Agent）
+# ---------------------------------------------------------------------------
+
+
+def _instance_for_files(db: Session, session_no: str, instance_no: str | None) -> Instance:
+    session = get_session_row(db, session_no)
+    return _pick_instance(db, session, instance_no)
+
+
+def instance_files(
+    db: Session, session_no: str, *, instance_no: str | None = None, path: str = ""
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_list_files(str(instance.id), path=path, endpoint=_agent_endpoint(db, instance))
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_content(
+    db: Session, session_no: str, *, instance_no: str | None = None, path: str
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_read_file_content(str(instance.id), path=path, endpoint=_agent_endpoint(db, instance))
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_write(
+    db: Session,
+    session_no: str,
+    *,
+    instance_no: str | None,
+    path: str,
+    content: str,
+    expected_sha256: str | None = None,
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_write_file_content(
+            str(instance.id),
+            path=path,
+            content=content,
+            expected_sha256=expected_sha256,
+            endpoint=_agent_endpoint(db, instance),
+        )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_mkdir(
+    db: Session, session_no: str, *, instance_no: str | None, path: str
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_make_directory(str(instance.id), path=path, endpoint=_agent_endpoint(db, instance))
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_new(
+    db: Session, session_no: str, *, instance_no: str | None, path: str, content: str = ""
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_create_file(
+            str(instance.id), path=path, content=content, endpoint=_agent_endpoint(db, instance)
+        )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_rename(
+    db: Session, session_no: str, *, instance_no: str | None, path: str, new_name: str
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_rename_path(
+            str(instance.id), path=path, new_name=new_name, endpoint=_agent_endpoint(db, instance)
+        )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_delete(
+    db: Session,
+    session_no: str,
+    *,
+    instance_no: str | None,
+    path: str = "",
+    recursive: bool = False,
+) -> None:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        agent_delete_path(
+            str(instance.id),
+            path=path,
+            recursive=recursive,
+            endpoint=_agent_endpoint(db, instance),
+        )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_upload(
+    db: Session,
+    session_no: str,
+    *,
+    instance_no: str | None,
+    dir_path: str,
+    filename: str,
+    data: bytes,
+    overwrite: bool = False,
+) -> dict[str, object]:
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return agent_upload_file(
+            str(instance.id),
+            dir_path=dir_path,
+            filename=filename,
+            data=data,
+            overwrite=overwrite,
+            endpoint=_agent_endpoint(db, instance),
+        )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc

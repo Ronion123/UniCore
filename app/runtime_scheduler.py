@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import SessionLocal
-from .models import Instance, RuntimeNode, Session as SessionRow, Workspace
+from .models import Instance, RuntimeNode, Session as SessionRow, TemplateRelease, Workspace
 from .runtime_agent_client import upsert_instance as agent_upsert_instance
 from .runtime_events import record_event
 from .runtime_nodes import allocate, release
@@ -273,12 +273,37 @@ def _workspace_quota_gb(db: Session, instance: Instance) -> int:
     return int(settings.runtime_workspace_quota_gb or 20)
 
 
-def _metadata(instance: Instance, workspace_subdir: str) -> dict:
+def _release_runtime_options(db: Session, instance: Instance) -> dict:
+    """从会话引用的模板发布版本读取运行配置（mount_path / command / env / probe）。
+
+    发布版本不可变，所以实例整个生命周期内这些值固定；发布版本缺失时返回空 dict。
+    """
+    try:
+        session = db.get(SessionRow, instance.session_id)
+        release_id = getattr(session, "template_release_id", None) if session is not None else None
+        if release_id is None:
+            return {}
+        release = db.get(TemplateRelease, release_id)
+    except Exception:  # noqa: BLE001 - 读取失败不阻断调度，用 Agent 默认值
+        return {}
+    if release is None:
+        return {}
+    return {
+        "mount_path": (release.mount_path or "/workspace").strip() or "/workspace",
+        "command": release.command,
+        "env": dict(release.env or {}),
+        "probe_path": (release.probe_path or "").strip() or None,
+        "probe_timeout_seconds": int(release.probe_timeout_seconds or 60),
+    }
+
+
+def _metadata(instance: Instance, workspace_subdir: str, release_options: dict | None = None) -> dict:
     """传给 Agent 的实例创建参数。
 
     ``instance_id`` 是 Agent 侧的容器标识（一个实例 = 一个容器）。
     """
-    return {
+    access_mode = getattr(instance, "access_mode", None) or "vnc"
+    metadata = {
         "instance_id": str(instance.id),
         "image": instance.image_ref,
         "workspace_subdir": workspace_subdir,
@@ -288,7 +313,13 @@ def _metadata(instance: Instance, workspace_subdir: str) -> dict:
         "ttl_seconds": instance.ttl_seconds,
         "runtime_class": instance.runtime_class or "interactive_desktop",
         "workspace_quota_gb": int(getattr(instance, "_workspace_quota_gb", None) or 0) or None,
+        "access_mode": access_mode,
+        "access_port": getattr(instance, "access_port", None),
+        "access_path": (getattr(instance, "access_path", None) or None),
     }
+    if release_options:
+        metadata.update(release_options)
+    return metadata
 
 
 def _mark_session_active(db: Session, instance: Instance, now: datetime) -> None:
@@ -315,7 +346,11 @@ def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
             return "skipped"
         quota = _workspace_quota_gb(db, instance)
         instance._workspace_quota_gb = quota  # 传给 _metadata（不落库的临时属性）
-        metadata = _metadata(instance, _workspace_subdir(db, instance))
+        metadata = _metadata(
+            instance,
+            _workspace_subdir(db, instance),
+            _release_runtime_options(db, instance),
+        )
         result = agent_upsert_instance(metadata, endpoint=candidate.endpoint)
         now = _now()
         instance.status = str(result.get("status") or "starting")

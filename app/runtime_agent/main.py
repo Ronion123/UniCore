@@ -486,3 +486,151 @@ async def vnc_websocket(websocket: WebSocket, instance_id: str, token: str, path
             await websocket.close(code=1011)
         except Exception:  # noqa: BLE001
             pass
+
+
+# ---------------------------------------------------------------------------
+# 网页入口（code-server / Jupyter 等）反向代理 —— 通用 HTTP + WebSocket
+# ---------------------------------------------------------------------------
+
+
+def _web_upstream(instance_id: str, token: str) -> tuple[str, int, str]:
+    """校验票据并返回 (容器 host, 端口, 根路径前缀)。"""
+    try:
+        verify_access_token(token, instance_id, settings.runtime_access_secret)
+    except AccessTokenError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    service = _service_or_503()
+    try:
+        return service.http_target(instance_id)
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+def _web_url(host: str, port: int, base_path: str, path: str, query: str) -> str:
+    """拼接上游 URL：base_path（如 /code）+ 请求路径。"""
+    prefix = "/" + base_path.strip("/") if base_path and base_path.strip("/") else ""
+    upstream_path = prefix + "/" + path.lstrip("/") if path else prefix + "/"
+    url = f"http://{host}:{port}{upstream_path}"
+    return url + (f"?{query}" if query else "")
+
+
+@app.api_route(
+    "/runtime/{instance_id}/{token}/web",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+)
+@app.api_route(
+    "/runtime/{instance_id}/{token}/web/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+)
+async def web_http(request: Request, instance_id: str, token: str, path: str = ""):
+    host, port, base_path = _web_upstream(instance_id, token)
+    url = _web_url(host, port, base_path, path, request.url.query)
+    headers = {
+        key: value
+        for key, value in request.headers.items()
+        if key.lower() not in {"host", "connection", "content-length", "transfer-encoding", "upgrade", "origin"}
+    }
+    headers["X-Forwarded-Prefix"] = f"/runtime/{instance_id}/{token}/web"
+    body = await request.body()
+    client = httpx.AsyncClient(timeout=120, follow_redirects=False)
+    try:
+        upstream_request = client.build_request(request.method, url, headers=headers, content=body)
+        response = await client.send(upstream_request, stream=True)
+    except httpx.HTTPError as exc:
+        await client.aclose()
+        raise HTTPException(502, f"web upstream error: {exc}") from exc
+
+    public_prefix = f"/runtime/{instance_id}/{token}/web"
+    response_headers: list[tuple[str, str]] = []
+    skip = {
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "x-frame-options",
+    }
+    for key, value in response.headers.multi_items():
+        lk = key.lower()
+        if lk in skip:
+            continue
+        # 把上游绝对路径（Location: /...）改写到 /web 前缀下
+        if lk == "location" and value.startswith("/") and not value.startswith(public_prefix):
+            value = public_prefix + value
+        response_headers.append((key, value))
+    response_headers.append(("Referrer-Policy", "no-referrer"))
+
+    async def close_upstream() -> None:
+        await response.aclose()
+        await client.aclose()
+
+    # 以原始响应头列表返回（保留重复的 Set-Cookie）
+    from starlette.responses import StreamingResponse as _Streaming
+
+    streaming = _Streaming(
+        response.aiter_raw(),
+        status_code=response.status_code,
+        media_type=response.headers.get("content-type"),
+        background=BackgroundTask(close_upstream),
+    )
+    for key, value in response_headers:
+        streaming.headers.append(key, value)
+    return streaming
+
+
+@app.websocket("/runtime/{instance_id}/{token}/web/{path:path}")
+async def web_websocket(websocket: WebSocket, instance_id: str, token: str, path: str = ""):
+    try:
+        host, port, base_path = _web_upstream(instance_id, token)
+    except HTTPException:
+        await websocket.close(code=1008)
+        return
+    requested = websocket.headers.get("sec-websocket-protocol", "")
+    protocols = [p.strip() for p in requested.split(",") if p.strip()]
+    await websocket.accept(subprotocol=protocols[0] if protocols else None)
+    prefix = "/" + base_path.strip("/") if base_path and base_path.strip("/") else ""
+    upstream_path = prefix + "/" + path.lstrip("/") if path else prefix + "/"
+    query = websocket.url.query
+    upstream_uri = f"ws://{host}:{port}{upstream_path}" + (f"?{query}" if query else "")
+    try:
+        async with websockets.connect(
+            upstream_uri,
+            origin=f"http://{host}:{port}",
+            subprotocols=protocols or None,
+            max_size=None,
+            ping_interval=None,
+            ping_timeout=None,
+        ) as upstream:
+
+            async def client_to_upstream() -> None:
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        return
+                    if message.get("bytes") is not None:
+                        await upstream.send(message["bytes"])
+                    elif message.get("text") is not None:
+                        await upstream.send(message["text"])
+
+            async def upstream_to_client() -> None:
+                async for message in upstream:
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [asyncio.create_task(client_to_upstream()), asyncio.create_task(upstream_to_client())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                with_exc = task.exception()
+                if with_exc and not isinstance(with_exc, WebSocketDisconnect):
+                    raise with_exc
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001
+        logger.exception("web websocket proxy failed: instance=%s path=%s", instance_id, path)
+        try:
+            await websocket.close(code=1011)
+        except Exception:  # noqa: BLE001
+            pass

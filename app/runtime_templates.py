@@ -145,6 +145,14 @@ def create_release(
     cpu: int | None = None,
     memory_mb: int | None = None,
     runtime_class: str = "interactive_desktop",
+    access_mode: str | None = None,
+    access_port: int | None = None,
+    access_path: str | None = None,
+    mount_path: str | None = None,
+    command: list[str] | str | None = None,
+    env: dict[str, str] | None = None,
+    probe_path: str | None = None,
+    probe_timeout_seconds: int | None = None,
     allow_reset: bool = False,
     notes: str | None = None,
     actor: str | None = None,
@@ -168,6 +176,33 @@ def create_release(
     if image is None or image.deleted_at is not None or image.status != "published":
         raise TemplateError("镜像未发布或已删除", status_code=422)
 
+    # 入口默认值：按 runtime_class 推断（旧行为兼容）
+    default_access = "vnc" if runtime_class == "interactive_desktop" else "none"
+    mode = (access_mode or default_access).strip().lower()
+    if mode not in ("vnc", "http", "none"):
+        raise TemplateError("access_mode 必须是 vnc / http / none", status_code=422)
+    port = int(access_port) if access_port else (8080 if mode == "http" else (6901 if mode == "vnc" else None))
+    if mode == "http" and not (1 <= port <= 65535):
+        raise TemplateError("access_port 不合法", status_code=422)
+    mount = (mount_path or "/workspace").strip() or "/workspace"
+    if not mount.startswith("/"):
+        raise TemplateError("mount_path 必须是绝对路径", status_code=422)
+    env_clean: dict[str, str] = {}
+    for key, value in (env or {}).items():
+        k = str(key).strip()
+        if not k or k in ("PATH", "HOME", "HOSTNAME") or len(k) > 128:
+            continue
+        env_clean[k] = str(value)[:4096]
+    cmd = command
+    if isinstance(cmd, str):
+        cmd = cmd.strip() or None
+    elif isinstance(cmd, list):
+        cmd = [str(item) for item in cmd if str(item).strip()] or None
+    else:
+        cmd = None
+    probe = (probe_path or "").strip() or None
+    timeout = int(probe_timeout_seconds) if probe_timeout_seconds else 60
+
     row = TemplateRelease(
         id=uuid.uuid4(),
         template_id=template.id,
@@ -178,6 +213,14 @@ def create_release(
         cpu=int(cpu or 4),
         memory_mb=int(memory_mb or 8192),
         runtime_class=runtime_class,
+        access_mode=mode,
+        access_port=port,
+        access_path=(access_path or "").strip() or None,
+        mount_path=mount,
+        command=cmd,
+        env=env_clean,
+        probe_path=probe,
+        probe_timeout_seconds=timeout,
         allow_reset=bool(allow_reset),
         notes=(notes or "").strip() or None,
         status="draft",

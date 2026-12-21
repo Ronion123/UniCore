@@ -218,6 +218,9 @@ class InstanceOut(ORM):
     runtime_type: str
     status: str
     runtime_class: str
+    access_mode: str = "vnc"
+    access_port: int | None = None
+    access_path: str | None = None
     cpu: int
     memory_mb: int
     runtime_ref: str | None = None
@@ -253,7 +256,7 @@ class SessionListOut(BaseModel):
 class AccessOut(BaseModel):
     session_no: str
     instance_no: str
-    kind: Literal["desktop", "terminal"]
+    kind: Literal["desktop", "terminal", "web"]
     url: str
     expires_at: datetime
 
@@ -289,6 +292,15 @@ class TemplateReleaseCreateIn(BaseModel):
     cpu: int | None = Field(default=None, ge=1, le=16)
     memory_mb: int | None = Field(default=None, ge=1024, le=32768)
     runtime_class: Literal["interactive_desktop", "headless", "batch"] = "interactive_desktop"
+    # 入口：vnc（KasmVNC 桌面）/ http（code-server 等网页）/ none（无入口）
+    access_mode: Literal["vnc", "http", "none"] | None = None
+    access_port: int | None = Field(default=None, ge=1, le=65535)
+    access_path: str | None = Field(default=None, max_length=200)
+    mount_path: str | None = Field(default=None, max_length=300)
+    command: list[str] | str | None = None
+    env: dict[str, str] | None = None
+    probe_path: str | None = Field(default=None, max_length=200)
+    probe_timeout_seconds: int | None = Field(default=None, ge=5, le=600)
     allow_reset: bool = False
     notes: str | None = None
 
@@ -303,6 +315,14 @@ class TemplateReleaseOut(ORM):
     cpu: int
     memory_mb: int
     runtime_class: str
+    access_mode: str = "vnc"
+    access_port: int | None = None
+    access_path: str | None = None
+    mount_path: str = "/workspace"
+    command: list[str] | str | None = None
+    env: dict[str, str] = Field(default_factory=dict)
+    probe_path: str | None = None
+    probe_timeout_seconds: int = 60
     allow_reset: bool
     notes: str | None = None
     status: str

@@ -45,6 +45,23 @@ INSTANCE_LABEL = "com.unicore.instance-id"
 RUNTIME_CLASS_LABEL = "com.unicore.runtime-class"
 AGENT_LABEL = "com.unicore.agent"
 WORKSPACE_SUBDIR_LABEL = "com.unicore.workspace-subdir"
+ACCESS_MODE_LABEL = "com.unicore.access-mode"
+ACCESS_PORT_LABEL = "com.unicore.access-port"
+ACCESS_PATH_LABEL = "com.unicore.access-path"
+PROBE_PATH_LABEL = "com.unicore.probe-path"
+
+
+def _normalize_command(command: list[str] | str | None) -> list[str] | str | None:
+    """启动命令规整：空 → None；字符串 → 保留（sh -c 形式由 Docker 处理）。"""
+    if command is None:
+        return None
+    if isinstance(command, str):
+        text = command.strip()
+        return text or None
+    if isinstance(command, list):
+        items = [str(item) for item in command if str(item).strip()]
+        return items or None
+    return None
 
 
 def cpuset_for_online_cpus(online: str, count: int) -> str | None:
@@ -100,6 +117,22 @@ class AgentInstanceMeta(BaseModel):
     runtime_class: str = "interactive_desktop"
     # 工作区磁盘配额（GB）；由控制面从 workspace.quota_gb 下发；不传用节点默认
     workspace_quota_gb: int | None = Field(default=None, ge=1, le=1024)
+    # ---- 启动项入口与运行配置（来自 template_release；缺省按 runtime_class 推断）----
+    # 入口类型：vnc（KasmVNC 桌面）/ http（code-server 等网页）/ none（无入口）
+    access_mode: str | None = None
+    # http 入口容器内端口（vnc 固定 6901）
+    access_port: int | None = Field(default=None, ge=1, le=65535)
+    # http 入口根路径（可选）
+    access_path: str | None = None
+    # 容器内工作区挂载点（默认 /workspace）
+    mount_path: str = "/workspace"
+    # http / none 入口自定义启动命令（空 = 镜像默认入口）
+    command: list[str] | str | None = None
+    # 额外环境变量（字符串键值）
+    env: dict[str, str] = Field(default_factory=dict)
+    # http 入口就绪探测路径 / 超时
+    probe_path: str | None = None
+    probe_timeout_seconds: int = Field(default=60, ge=5, le=600)
 
 
 class AgentFileWriteIn(BaseModel):
@@ -277,7 +310,7 @@ class RuntimeAgentService:
         return path
 
     def _resolve_workspace_path(self, instance_id: str, relative: str | None) -> tuple[Path, PurePosixPath, Path]:
-        workspace = self._instance_workspace(instance_id)
+        workspace = self._workspace_for_instance(instance_id)
         rel = self._relative_path(relative)
         target = (workspace / rel).resolve()
         if target != workspace and workspace not in target.parents:
@@ -288,6 +321,22 @@ class RuntimeAgentService:
             if current.is_symlink():
                 raise RuntimeAgentServiceError("不允许访问符号链接", status_code=422)
         return workspace, rel, target
+
+    def _workspace_for_instance(self, instance_id: str) -> Path:
+        """实例实际绑定的工作区目录（优先用容器标签里的 workspace subdir）。
+
+        容器 /workspace（或启动项声明的挂载点）bind 的是 ``<root>/<workspace_subdir>/workspace``；
+        而旧版文件 API 用的是 ``instances/<iid>/workspace``。两者必须一致，否则控制台上传的文件
+        容器内看不到。优先按容器标签定位，容器不存在时回退旧路径。
+        """
+        try:
+            container = self._container(instance_id)
+            subdir = ((container.labels or {}).get(WORKSPACE_SUBDIR_LABEL)) or None
+            if subdir:
+                return self._safe_workspace(subdir)
+        except RuntimeAgentServiceError:
+            pass
+        return self._instance_workspace(instance_id)
 
     @staticmethod
     def _display_relative(rel: PurePosixPath) -> str:
@@ -766,6 +815,51 @@ class RuntimeAgentService:
             time.sleep(1)
         raise RuntimeAgentServiceError(f"KasmVNC 未在 {timeout_seconds}s 内就绪：{last_error}", status_code=504)
 
+    @staticmethod
+    def _effective_access_mode(meta: AgentInstanceMeta) -> str:
+        """入口类型：显式 access_mode 优先；否则按 runtime_class 推断（旧行为）。"""
+        mode = (meta.access_mode or "").strip().lower()
+        if mode in ("vnc", "http", "none"):
+            return mode
+        if meta.runtime_class == "headless":
+            return "none"
+        return "vnc"
+
+    def _wait_http(self, instance_id: str, port: int, probe_path: str | None, timeout_seconds: int = 60) -> None:
+        """http 入口就绪探测：同网络下逐秒 HTTP GET（默认 /）；非 5xx 视为就绪。"""
+        deadline = time.time() + timeout_seconds
+        last_error = ""
+        host = self._vnc_host(instance_id)
+        path = (probe_path or "/").strip() or "/"
+        if not path.startswith("/"):
+            path = "/" + path
+        url = f"http://{host}:{port}{path}"
+        while time.time() < deadline:
+            try:
+                response = httpx.get(url, timeout=3, follow_redirects=False)
+                if response.status_code < 500:
+                    return
+                last_error = f"HTTP {response.status_code}"
+            except httpx.HTTPError as exc:
+                last_error = str(exc)
+            time.sleep(1)
+        raise RuntimeAgentServiceError(f"HTTP 入口未在 {timeout_seconds}s 内就绪（{url}）：{last_error}", status_code=504)
+
+    def http_target(self, instance_id: str) -> tuple[str, int, str]:
+        """http 入口的目标：容器 host、端口、根路径前缀（默认 /）。"""
+        container = self._container(instance_id)
+        labels = container.labels or {}
+        mode = labels.get(ACCESS_MODE_LABEL) or ""
+        if mode != "http":
+            raise RuntimeAgentServiceError("该实例没有 http 入口", status_code=409)
+        if container.status != "running":
+            raise RuntimeAgentServiceError("运行容器未启动", status_code=409)
+        try:
+            port = int(labels.get(ACCESS_PORT_LABEL) or 8080)
+        except (TypeError, ValueError):
+            port = 8080
+        return self._vnc_host(instance_id), port, (labels.get(ACCESS_PATH_LABEL) or "/")
+
     def _existing_container(self, instance_id: str):
         try:
             return self.client.containers.get(f"uc-{instance_id}")
@@ -830,19 +924,27 @@ class RuntimeAgentService:
 
         container_name = f"uc-{meta.instance_id}"
         headless = meta.runtime_class == "headless"
+        access_mode = self._effective_access_mode(meta)
+        mount_path = (meta.mount_path or "/workspace").strip() or "/workspace"
+        if not mount_path.startswith("/"):
+            raise RuntimeAgentServiceError("mount_path 必须是绝对路径", status_code=422)
 
-        environment = (
-            {"TZ": "Asia/Shanghai"}
-            if headless
-            else {
+        if headless or access_mode == "none":
+            environment: dict[str, str] = {"TZ": "Asia/Shanghai"}
+        else:
+            environment = {
                 "DISPLAY": ":1",
                 "VNC_PW": secrets.token_urlsafe(24),
                 "VNCOPTIONS": "-DisableBasicAuth=1",
                 "VNC_RESOLUTION": settings.runtime_vnc_resolution,
                 "TZ": "Asia/Shanghai",
             }
-        )
-        volumes = {str(host_workspace): {"bind": "/workspace", "mode": "rw"}}
+        # 启动项声明的工作区挂载点（默认 /workspace；code-server 可配 /home/coder/project 等）
+        volumes = {str(host_workspace): {"bind": mount_path, "mode": "rw"}}
+        # 启动项额外环境变量（只接受字符串值，不覆盖平台注入的关键变量）
+        for key, value in (meta.env or {}).items():
+            if isinstance(key, str) and key.strip() and key not in ("DISPLAY", "VNC_PW", "VNCOPTIONS", "VNC_RESOLUTION", "TZ"):
+                environment[key.strip()] = str(value)[:4096]
         # 容器内“看到的资源”要与 cgroup 限额一致：free/top 默认读 /proc/meminfo、/proc/cpuinfo，
         # 那是宿主机全局值（限额其实由 cgroup 强制，但用户会误以为没有隔离）。用 lxcfs 虚拟 /proc
         # + cpuset（按 CPU 限额绑核）让 free -h、nproc、top 显示的是本容器规格。
@@ -863,12 +965,24 @@ class RuntimeAgentService:
                 cpuset_cpus=cpuset,
                 pids_limit=512,
                 shm_size="1g",
-                # 无头模式覆盖镜像入口：不启动桌面，仅保留容器作为进程壳
-                entrypoint=["/bin/sh", "-c", "exec sleep infinity"] if headless else None,
+                # 入口命令：
+                # - 启动项声明 command（数组/字符串）→ 交给镜像自身（不改 entrypoint，保证镜像自带 KasmVNC/code-server 启动脚本）
+                # - 无入口（none）且无 command → 仅保留容器作为进程壳（sleep infinity）
+                # - 其余（vnc / http）→ 用镜像默认入口
+                command=_normalize_command(meta.command),
+                entrypoint=(
+                    ["/bin/sh", "-c", "exec sleep infinity"]
+                    if access_mode == "none" and not _normalize_command(meta.command)
+                    else None
+                ),
                 labels={
                     INSTANCE_LABEL: meta.instance_id,
                     MANAGED_LABEL: "true",
                     RUNTIME_CLASS_LABEL: meta.runtime_class,
+                    ACCESS_MODE_LABEL: access_mode,
+                    ACCESS_PORT_LABEL: str(meta.access_port or (8080 if access_mode == "http" else (settings.runtime_vnc_port if access_mode == "vnc" else ""))),
+                    ACCESS_PATH_LABEL: (meta.access_path or ""),
+                    PROBE_PATH_LABEL: (meta.probe_path or ""),
                     WORKSPACE_SUBDIR_LABEL: meta.workspace_subdir.replace("\\", "/").strip("/"),
                     **({AGENT_LABEL: self.agent_id} if self.agent_id else {}),
                 },
@@ -883,8 +997,10 @@ class RuntimeAgentService:
             raise RuntimeAgentServiceError(f"创建容器失败：{exc}", status_code=503) from exc
 
         try:
-            if not headless:
+            if access_mode == "vnc":
                 self._wait_kasmvnc(meta.instance_id)
+            elif access_mode == "http":
+                self._wait_http(meta.instance_id, meta.access_port or 8080, meta.probe_path, meta.probe_timeout_seconds)
         except Exception:
             try:
                 container.remove(force=True)
@@ -899,6 +1015,9 @@ class RuntimeAgentService:
             "host_port": None,
             "reused": False,
             "workspace_volume": (volume or {}).get("status", "fallback") if volume is not None else "fallback",
+            "access_mode": access_mode,
+            "access_port": meta.access_port or (8080 if access_mode == "http" else (settings.runtime_vnc_port if access_mode == "vnc" else None)),
+            "access_path": meta.access_path or None,
         }
 
     # -- 资源隔离：容器内 /proc 虚拟化（lxcfs）+ cpuset --------------------------------------
@@ -1035,11 +1154,13 @@ class RuntimeAgentService:
 
     def start(self, instance_id: str) -> dict[str, Any]:
         container = self._container(instance_id)
-        headless = (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless"
+        mode = self._container_access_mode(container)
         try:
             container.start()
-            if not headless:
+            if mode == "vnc":
                 self._wait_kasmvnc(instance_id)
+            elif mode == "http":
+                self._wait_http_for_container(container, instance_id)
         except (APIError, NotFound) as exc:
             raise RuntimeAgentServiceError(f"启动容器失败：{exc}", status_code=503) from exc
         return {"instance_id": instance_id, "status": "running"}
@@ -1057,11 +1178,13 @@ class RuntimeAgentService:
 
     def restart(self, instance_id: str) -> dict[str, Any]:
         container = self._container(instance_id)
-        headless = (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless"
+        mode = self._container_access_mode(container)
         try:
             container.restart(timeout=12)
-            if not headless:
+            if mode == "vnc":
                 self._wait_kasmvnc(instance_id)
+            elif mode == "http":
+                self._wait_http_for_container(container, instance_id)
         except (APIError, NotFound) as exc:
             raise RuntimeAgentServiceError(f"重启容器失败：{exc}", status_code=503) from exc
         return {"instance_id": instance_id, "status": "running"}
@@ -1102,11 +1225,30 @@ class RuntimeAgentService:
 
     def vnc_target(self, instance_id: str) -> tuple[str, int]:
         container = self._container(instance_id)
-        if (container.labels or {}).get(RUNTIME_CLASS_LABEL) == "headless":
+        mode = self._container_access_mode(container)
+        if mode != "vnc":
             raise RuntimeAgentServiceError("无头实例没有桌面", status_code=409)
         if container.status != "running":
             raise RuntimeAgentServiceError("运行容器未启动", status_code=409)
         return self._vnc_host(instance_id), settings.runtime_vnc_port
+
+    @staticmethod
+    def _container_access_mode(container) -> str:
+        labels = container.labels or {}
+        mode = (labels.get(ACCESS_MODE_LABEL) or "").strip().lower()
+        if mode in ("vnc", "http", "none"):
+            return mode
+        if labels.get(RUNTIME_CLASS_LABEL) == "headless":
+            return "none"
+        return "vnc"
+
+    def _wait_http_for_container(self, container, instance_id: str) -> None:
+        labels = container.labels or {}
+        try:
+            port = int(labels.get(ACCESS_PORT_LABEL) or 8080)
+        except (TypeError, ValueError):
+            port = 8080
+        self._wait_http(instance_id, port, labels.get("com.unicore.probe-path") or None, 90)
 
 
 _service: RuntimeAgentService | None = None

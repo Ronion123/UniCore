@@ -201,6 +201,12 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       <div class="uc-field"><label for="rel-class">运行时形态</label><select id="rel-class"><option value="interactive_desktop">交互桌面（KasmVNC）</option><option value="headless">无头</option><option value="batch">批处理</option></select></div>
       <div class="uc-field"><label>重置策略</label><label class="live-check"><input id="rel-reset" type="checkbox"> 允许重置（A② 启用）</label></div>
     </div>
+    <div class="uc-field"><label for="rel-access">入口类型（access_mode）</label><select id="rel-access"><option value="vnc">VNC 桌面（KasmVNC）</option><option value="http">网页（code-server / Jupyter 等）</option><option value="none">无入口</option></select></div>
+    <div class="live-form-grid">
+      <div class="uc-field"><label for="rel-access-port">入口端口（http 默认 8080）</label><input id="rel-access-port" type="number" min="1" max="65535" value="8080"></div>
+      <div class="uc-field"><label for="rel-mount">工作区挂载点</label><input id="rel-mount" placeholder="/workspace（code-server 可填 /home/coder/project）" spellcheck="false" autocomplete="off"></div>
+      <div class="uc-field"><label for="rel-command">启动命令（JSON 数组，可空）</label><input id="rel-command" placeholder='["--auth","none"]' spellcheck="false" autocomplete="off"></div>
+    </div>
     <div class="uc-field"><label for="rel-notes">备注（可选）</label><input id="rel-notes" placeholder="例如：新增 ROS2 示例工作区" maxlength="300"></div>
     <div class="live-err" id="rel-err" hidden></div>
     <div class="uc-dialog__act">
@@ -370,6 +376,10 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     events: [],
     logs: null,
     accessUrl: null,
+    files: null,
+    filesPath: '',
+    fileContent: null,
+    _fileEdit: null,
     agentBase: '',
     loading: false,
     timer: null,
@@ -396,6 +406,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   var EV_LABEL = { create: '创建会话', schedule: '调度到节点', start: '启动容器', stop: '停止容器', restart: '重启容器', expire: '到期回收', error: '失败', reconcile: '对账', recover: '超时恢复', delete: '释放会话', node_lost: '节点失联' };
   var STATUS_ST = { draft: ['草稿', ''], published: ['已发布', 'ok'], disabled: ['已停用', ''] };
   var RUNTIME_CLASS = { interactive_desktop: '交互桌面', headless: '无头', batch: '批处理' };
+  var ACCESS_LABEL = function (m) { return ({ vnc: 'VNC 桌面', http: '网页', none: '无入口' })[m] || ''; };
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; });
@@ -630,7 +641,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     if (!d || !d.session || !d.inst) return '<div class="uc-body--pad"><div class="live-empty-hint">加载中…</div></div>';
     var s = d.session, i = d.inst;
     var active = ['running', 'starting', 'creating'].indexOf(i.status) >= 0;
-    var tabs = [['info', '概览'], ['desktop', '桌面'], ['logs', '日志']].map(function (t) {
+    var tabs = [['info', '概览'], ['desktop', '桌面'], ['files', '文件'], ['logs', '日志']].map(function (t) {
       return '<button class="uc-tab' + (state.detailTab === t[0] ? ' is-on' : '') + '" data-detail-tab="' + t[0] + '" type="button">' + t[1] + '</button>';
     }).join('');
     var body;
@@ -658,6 +669,8 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
           (state.accessUrl ? '<div class="live-url">' + esc(state.accessUrl) + '</div>' : '') +
           (active ? '' : '<p class="uc-hint" style="margin-top:8px">实例未运行，请先启动。</p>')) +
         '</div></div>';
+    } else if (state.detailTab === 'files') {
+      body = renderFilesTab(s, i);
     } else {
       body = '<div class="uc-panel"><div class="uc-panel__hd"><h2>容器日志</h2><span class="uc-meta uc-chip">Docker logs · tail 200</span><span class="uc-spacer"></span><button class="uc-btn uc-btn--sm" data-act="logs" data-session="' + esc(s.session_no) + '" data-instance="' + esc(i.instance_no) + '" type="button">刷新日志</button></div>' +
         '<div style="padding:13px">' +
@@ -672,6 +685,62 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
       '<div class="uc-panel" style="padding:0 0 13px"><div class="uc-tabs">' + tabs + '</div>' + body.replace('<div class="uc-2col">', '<div class="uc-2col" style="padding:13px">') + '</div></div>';
   }
   function dl(k, v) { return '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>'; }
+
+  // ---------- 工作区文件 ----------
+  function filesBase(sessionNo) {
+    return '/api/admin/v1/runtime/sessions/' + encodeURIComponent(sessionNo) + '/files';
+  }
+  function loadFiles(sessionNo, instanceNo, path) {
+    var p = path == null ? state.filesPath : path;
+    var q = '?path=' + encodeURIComponent(p || '');
+    if (instanceNo) q += '&instance_no=' + encodeURIComponent(instanceNo);
+    return api(filesBase(sessionNo) + q).then(function (d) {
+      state.files = d; state.filesPath = p || ''; return d;
+    });
+  }
+  function fileBreadcrumb(path) {
+    var parts = (path || '').split('/').filter(Boolean);
+    var html = '<button class="uc-btn uc-btn--sm" data-act="file-open" data-path="" type="button">/</button>';
+    var acc = '';
+    parts.forEach(function (p) {
+      acc = acc ? acc + '/' + p : p;
+      html += ' <span style="color:var(--p-muted)">/</span> <button class="uc-btn uc-btn--sm" data-act="file-open" data-path="' + esc(acc) + '" type="button">' + esc(p) + '</button>';
+    });
+    return html;
+  }
+  function renderFilesTab(s, i) {
+    var loading = state.files === null || state.filesPath !== state._filesLoadedFor;
+    var entries = (state.files && state.files.entries) || [];
+    var rows = entries.map(function (e) {
+      var act = e.type === 'dir'
+        ? '<button class="uc-btn uc-btn--sm" data-act="file-open" data-path="' + esc(e.path) + '" type="button">打开</button>'
+        : '<button class="uc-btn uc-btn--sm" data-act="file-view" data-path="' + esc(e.path) + '" type="button">查看</button>';
+      var del = '<button class="uc-btn uc-btn--sm uc-btn--danger" data-act="file-delete" data-path="' + esc(e.path) + '" data-type="' + esc(e.type) + '" type="button">删除</button>';
+      return '<tr><td><span class="uc-mono">' + (e.type === 'dir' ? '📁 ' : '📄 ') + esc(e.name) + '</span></td>' +
+        '<td><span class="uc-mono">' + esc(e.path) + '</span></td><td>' + (e.type === 'dir' ? '目录' : '文件') + '</td>' +
+        '<td>' + fmtSize(e.size) + '</td><td>' + fmtTime(e.modified_at) + '</td><td class="act">' + act + ' ' + del + '</td></tr>';
+    }).join('');
+    var upload = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<input id="file-upload-input" type="file" style="display:none">' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-upload-pick" type="button">上传文件</button>' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-mkdir" type="button">新建目录</button>' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-new" type="button">新建文本</button>' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-refresh" type="button">刷新</button>' +
+      '</div>';
+    var body = '<div class="uc-panel"><div class="uc-panel__hd"><h2>工作区文件</h2><span class="uc-meta uc-chip">' + esc(s.session_no) + '</span><span class="uc-spacer"></span>' + upload + '</div>' +
+      '<div style="padding:12px 13px 0">' + fileBreadcrumb(state.filesPath) + '</div>' +
+      '<div style="padding:13px"><table class="uc-table"><thead><tr><th>名称</th><th>路径</th><th>类型</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="6" class="uc-hint">（空目录）</td></tr>') + '</tbody></table></div>' +
+      (state.fileContent !== null ? renderFileContent(s, i) : '') +
+      '</div>';
+    return body;
+  }
+  function renderFileContent(s, i) {
+    return '<div class="uc-panel" style="margin-top:12px"><div class="uc-panel__hd"><h2>文件内容 · <span class="uc-mono">' + esc(state.fileContent.path) + '</span></h2><span class="uc-spacer"></span>' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-save" type="button">保存</button>' +
+      '<button class="uc-btn uc-btn--sm" data-act="file-close" type="button">关闭</button></div>' +
+      '<div style="padding:13px"><textarea id="file-content-ta" style="width:100%;min-height:320px;font-family:var(--fm);font-size:12px;line-height:1.5">' + esc(state.fileContent.content) + '</textarea></div></div>';
+  }
 
   function platformCode(pid) {
     var p = state.platformList.filter(function (x) { return x.id === pid; })[0];
@@ -688,7 +757,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
         else if (r.status === 'published') acts = '<button class="uc-btn uc-btn--sm" data-act="disable-release" data-id="' + esc(r.id) + '" type="button">停用</button>';
         return '<tr class="is-static"><td><span class="uc-mono">v' + esc(r.version) + '</span></td><td>' + stChip(r.status) + '</td>' +
           '<td><span class="uc-mono">' + esc(r.image_ref) + '</span></td>' +
-          '<td><span class="uc-mono">' + esc(r.cpu) + 'C/' + esc(Math.round(r.memory_mb / 1024)) + 'G · ' + esc(RUNTIME_CLASS[r.runtime_class] || r.runtime_class) + '</span></td>' +
+          '<td><span class="uc-mono">' + esc(r.cpu) + 'C/' + esc(Math.round(r.memory_mb / 1024)) + 'G · ' + esc(ACCESS_LABEL(r.access_mode) || (RUNTIME_CLASS[r.runtime_class] || r.runtime_class)) + '</span></td>' +
           '<td>' + esc(r.allow_reset ? '可重置' : '—') + '</td><td class="act">' + acts + '</td></tr>';
       }).join('');
       var auths = (t.authorized_platform_ids || []).map(function (pid) {
@@ -943,6 +1012,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     }
     $('#rel-version').value = ''; $('#rel-cpu').value = '2'; $('#rel-mem').value = '2048';
     $('#rel-class').value = 'interactive_desktop'; $('#rel-reset').checked = false; $('#rel-notes').value = '';
+    $('#rel-access').value = 'vnc'; $('#rel-access-port').value = '8080'; $('#rel-mount').value = ''; $('#rel-command').value = '';
     showErr('#rel-err', '');
     $('#rel-modal').hidden = false;
     $('#rel-version').focus();
@@ -958,13 +1028,27 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     var mem = parseInt($('#rel-mem').value, 10) || 2048;
     if (cpu < 1 || cpu > 16) { showErr('#rel-err', 'CPU 需在 1~16 之间'); return; }
     if (mem < 1024 || mem > 32768) { showErr('#rel-err', '内存需在 1024~32768 MB 之间'); return; }
+    var access = $('#rel-access').value || 'vnc';
+    var accessPort = access === 'http' ? (parseInt($('#rel-access-port').value, 10) || 8080) : null;
+    var mount = $('#rel-mount').value.trim() || null;
+    var commandText = $('#rel-command').value.trim();
+    var command = null;
+    if (commandText) {
+      try { command = JSON.parse(commandText); if (!Array.isArray(command)) command = [command]; }
+      catch (e) { showErr('#rel-err', '启动命令需是 JSON 数组（如 ["--auth","none"]）'); return; }
+    }
+    var body = {
+      version: version, image_version_id: imageId, cpu: cpu, memory_mb: mem,
+      runtime_class: $('#rel-class').value, allow_reset: $('#rel-reset').checked,
+      notes: $('#rel-notes').value.trim() || null
+    };
+    if (access && access !== 'vnc') body.access_mode = access;
+    if (access === 'http') { body.access_port = accessPort; }
+    if (mount) body.mount_path = mount;
+    if (command) body.command = command;
     api('/api/admin/v1/runtime/templates/' + encodeURIComponent(tplId) + '/releases', {
       method: 'POST',
-      body: {
-        version: version, image_version_id: imageId, cpu: cpu, memory_mb: mem,
-        runtime_class: $('#rel-class').value, allow_reset: $('#rel-reset').checked,
-        notes: $('#rel-notes').value.trim() || null
-      }
+      body: body
     }).then(function () {
       $('#rel-modal').hidden = true;
       toast('已创建版本 v' + version + '（草稿），记得点「发布」');
@@ -1352,6 +1436,43 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     }, '删除平台');
   }
 
+  // ---------- 工作区文件操作 ----------
+  function fileSave(session, instance) {
+    if (!state.fileContent) return;
+    var content = $('#file-content-ta').value;
+    api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/files/content', {
+      method: 'PUT',
+      body: { path: state.fileContent.path, content: content, expected_sha256: state.fileContent.sha256 }
+    }).then(function (d) {
+      state.fileContent.sha256 = d.sha256;
+      toast('已保存 ' + state.fileContent.path);
+      render();
+    }).catch(function (e) { toast(e.message || '保存失败', true); });
+  }
+  function fileDelete(session, instance, path, type) {
+    openConfirm('删除', '删除 ' + (path || '/') + '？' + (type === 'dir' ? '（目录将递归删除）' : '') + ' 此操作不可恢复。', function () {
+      api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/files?path=' + encodeURIComponent(path || '') + '&recursive=' + (type === 'dir' ? 'true' : 'false') + '&instance_no=' + encodeURIComponent(instance || ''), { method: 'DELETE' })
+        .then(function () { toast('已删除'); state.files = null; loadFiles(session, instance, null).then(function () { state._filesLoadedFor = state.filesPath; render(); }); })
+        .catch(function (e) { toast(e.message || '删除失败', true); });
+    }, '删除');
+  }
+  function fileMkdir(session, instance) {
+    var name = prompt('目录名：');
+    if (!name || !name.trim()) return;
+    var path = (state.filesPath ? state.filesPath + '/' : '') + name.trim();
+    api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/files/mkdir?path=' + encodeURIComponent(path) + '&instance_no=' + encodeURIComponent(instance || ''), { method: 'POST' })
+      .then(function () { toast('已创建目录'); loadFiles(session, instance, null).then(function () { state._filesLoadedFor = state.filesPath; render(); }); })
+      .catch(function (e) { toast(e.message || '创建目录失败', true); });
+  }
+  function fileNew(session, instance) {
+    var name = prompt('文件名：');
+    if (!name || !name.trim()) return;
+    var path = (state.filesPath ? state.filesPath + '/' : '') + name.trim();
+    api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/files/new?path=' + encodeURIComponent(path) + '&instance_no=' + encodeURIComponent(instance || ''), { method: 'POST' })
+      .then(function () { toast('已创建文件'); loadFiles(session, instance, null).then(function () { state._filesLoadedFor = state.filesPath; render(); }); })
+      .catch(function (e) { toast(e.message || '创建文件失败', true); });
+  }
+
   // ---------- 动作分发 ----------
   function act(action, el) {
     var session = el.dataset.session;
@@ -1387,6 +1508,36 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
           .then(function (d) { state.logs = d.content || ''; state.detailTab = 'logs'; render(); })
           .catch(function (e) { toast(e.message || '读取日志失败', true); });
         return;
+      // 工作区文件
+      case 'file-open':
+        state.fileContent = null;
+        state._filesLoadedFor = null;
+        loadFiles(session, instance, el.dataset.path || '')
+          .then(function () { state._filesLoadedFor = state.filesPath; render(); })
+          .catch(function (e) { toast(e.message || '加载目录失败', true); render(); });
+        return;
+      case 'file-refresh':
+        state._filesLoadedFor = null;
+        loadFiles(session, instance, null)
+          .then(function () { state._filesLoadedFor = state.filesPath; render(); })
+          .catch(function (e) { toast(e.message || '刷新失败', true); render(); });
+        return;
+      case 'file-view':
+        api('/api/admin/v1/runtime/sessions/' + encodeURIComponent(session) + '/files/content?path=' + encodeURIComponent(el.dataset.path || '') + '&instance_no=' + encodeURIComponent(instance || ''))
+          .then(function (d) { state.fileContent = { path: d.path, content: d.content, sha256: d.sha256 }; render(); })
+          .catch(function (e) { toast(e.message || '读取文件失败', true); });
+        return;
+      case 'file-close':
+        state.fileContent = null; render(); return;
+      case 'file-save':
+        fileSave(session, instance); return;
+      case 'file-delete':
+        fileDelete(session, instance, el.dataset.path, el.dataset.type); return;
+      case 'file-upload-pick':
+        state._fileUploadDir = state.filesPath || '';
+        $('#file-upload-input').click(); return;
+      case 'file-mkdir': fileMkdir(session, instance); return;
+      case 'file-new': fileNew(session, instance); return;
 
       // 模板
       case 'new-template': openTplModal(); return;
@@ -1483,6 +1634,12 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
         act('logs', { dataset: { session: state.detail.session_no, instance: state.detail.instance_no } });
         return;
       }
+      if (state.detailTab === 'files' && state.detail && state.files === null) {
+        state._filesLoadedFor = null;
+        loadFiles(state.detail.session_no, state.detail.instance_no, '').then(function () { state._filesLoadedFor = state.filesPath; render(); })
+          .catch(function (e) { toast(e.message || '加载文件失败', true); render(); });
+        return;
+      }
       render(); return;
     }
     var a = t.closest('[data-act]');
@@ -1491,7 +1648,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
 
   function openDetail(sessionNo, instanceNo) {
     state.detail = { session_no: sessionNo, instance_no: instanceNo, session: null, inst: null };
-    state.detailTab = 'info'; state.logs = null; state.accessUrl = null;
+    state.detailTab = 'info'; state.logs = null; state.accessUrl = null; state.files = null; state.fileContent = null;
     show('detail');
   }
 
@@ -1500,6 +1657,20 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
     $('#del-ok').disabled = this.value !== expect;
   });
   $('#del-ok').addEventListener('click', confirmDelete);
+  $('#file-upload-input').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    if (!file) return;
+    if (!state.detail) return;
+    var s = state.detail.session_no, i = state.detail.instance_no;
+    var fd = new FormData();
+    fd.append('file', file);
+    fd.append('dir_path', state.filesPath || '');
+    fd.append('instance_no', i || '');
+    fetch(API + '/api/admin/v1/runtime/sessions/' + encodeURIComponent(s) + '/files/upload', { method: 'POST', body: fd })
+      .then(function (res) { if (!res.ok) return res.json().then(function (j) { throw new Error(typeof j.detail === 'string' ? j.detail : ('HTTP ' + res.status)); }); return res.json(); })
+      .then(function () { toast('已上传 ' + file.name); this.value = ''; state.files = null; loadFiles(s, i, null).then(function () { state._filesLoadedFor = state.filesPath; render(); }); }.bind(this))
+      .catch(function (e) { toast(e.message || '上传失败', true); this.value = ''; }.bind(this));
+  });
 
   // ---------- 启动 ----------
   $('#apiLabel').textContent = API;
@@ -1509,7 +1680,7 @@ body.uc.live-page { min-height: 100vh; display: flex; flex-direction: column; ba
   var initialTab = qs.get('tab');
   var initialModal = qs.get('modal');
   var VIEWS = ['overview', 'instances', 'detail', 'templates', 'images', 'profiles', 'platforms', 'nodes', 'events'];
-  if (initialTab && ['info', 'desktop', 'logs'].indexOf(initialTab) >= 0) state.detailTab = initialTab;
+  if (initialTab && ['info', 'desktop', 'files', 'logs'].indexOf(initialTab) >= 0) state.detailTab = initialTab;
   api('/api/admin/v1/runtime/overview').then(function (o) {
     // 先记下 agent 基址：深链直达详情时也需要它来拼绝对桌面入口
     state.agentBase = (o && o.agent_base) || '';

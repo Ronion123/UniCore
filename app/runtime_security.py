@@ -103,3 +103,12 @@ def build_vnc_url(instance_id: uuid.UUID | str, token: str, node_name: str | Non
     node_prefix = f"/stream/{node_name}" if node_name else ""
     base = f"{settings.public_base}{node_prefix}/runtime/{sid}/{token}/vnc/"
     return f"{base}?path={base.lstrip('/')}websockify&autoconnect=1&resize=remote"
+
+
+def build_web_url(instance_id: uuid.UUID | str, token: str, node_name: str | None = None, base_path: str | None = None) -> str:
+    """http 入口（code-server / Jupyter 等）的 URL；``base_path`` 为应用自身根路径前缀。"""
+    sid = str(instance_id)
+    node_prefix = f"/stream/{node_name}" if node_name else ""
+    prefix = (base_path or "").strip().strip("/")
+    suffix = f"{prefix}/" if prefix else ""
+    return f"{settings.public_base}{node_prefix}/runtime/{sid}/{token}/web/{suffix}"
