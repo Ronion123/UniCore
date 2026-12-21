@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     runtime_host_data_dir: str = ""
     runtime_vnc_port: int = 6901
     runtime_vnc_resolution: str = "2560x1440"
+    # 容器内 /proc 虚拟化（lxcfs）：宿主机已装并运行 lxcfs、且 Agent 能读到该目录时自动挂载，
+    # 让容器内 free / top / uptime 等看到的是自己的 meminfo / cpuinfo / stat，而不是宿主机全局值
+    runtime_lxcfs_dir: str = "/var/lib/lxcfs/proc"
+    # 用 cpuset 把容器绑定到前 N 个核（N = 实例 CPU 限额），使容器内 nproc / cpuinfo 反映限额；
+    # 真正的 CPU 上限仍由 cgroup cpu.max（nano_cpus）强制
+    runtime_cpu_pinning: bool = True
 
     # 规格默认值
     runtime_default_ttl_minutes: int = 120

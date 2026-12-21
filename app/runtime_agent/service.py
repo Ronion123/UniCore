@@ -45,6 +45,43 @@ RUNTIME_CLASS_LABEL = "com.unicore.runtime-class"
 AGENT_LABEL = "com.unicore.agent"
 
 
+def cpuset_for_online_cpus(online: str, count: int) -> str | None:
+    """由宿主机在线 CPU 列表（如 ``0-39`` 或 ``0-7,16-23``）取前 ``count`` 个核的 cpuset 串。
+
+    用于给容器绑核，让容器内 ``nproc`` / ``/proc/cpuinfo`` 反映 CPU 限额（否则会看到宿主全部核）。
+    真正的 CPU 上限仍由 cgroup ``cpu.max``（``nano_cpus``）强制；绑核只是视图一致 + 亲和。
+    """
+    cpus: list[int] = []
+    for part in online.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                lo, hi = part.split("-", 1)
+                cpus.extend(range(int(lo), int(hi) + 1))
+            else:
+                cpus.append(int(part))
+        except ValueError:
+            return None
+    if count <= 0 or count > len(cpus):
+        return None
+    selected = cpus[:count]
+    if selected != list(range(selected[0], selected[0] + len(selected))):
+        # 在线 CPU 编号不连续时退化为逐个列出
+        return ",".join(str(c) for c in selected)
+    ranges: list[str] = []
+    start = prev = selected[0]
+    for c in selected[1:]:
+        if c == prev + 1:
+            prev = c
+            continue
+        ranges.append(f"{start}-{prev}" if prev > start else str(start))
+        start = prev = c
+    ranges.append(f"{start}-{prev}" if prev > start else str(start))
+    return ",".join(ranges)
+
+
 class AgentInstanceMeta(BaseModel):
     """控制面下发给 Agent 的实例创建参数。
 
@@ -788,6 +825,12 @@ class RuntimeAgentService:
             }
         )
         volumes = {str(host_workspace): {"bind": "/workspace", "mode": "rw"}}
+        # 容器内“看到的资源”要与 cgroup 限额一致：free/top 默认读 /proc/meminfo、/proc/cpuinfo，
+        # 那是宿主机全局值（限额其实由 cgroup 强制，但用户会误以为没有隔离）。用 lxcfs 虚拟 /proc
+        # + cpuset（按 CPU 限额绑核）让 free -h、nproc、top 显示的是本容器规格。
+        proc_volumes = self._proc_virtual_volumes()
+        volumes.update(proc_volumes)
+        cpuset = self._cpuset_for(meta.cpu) if proc_volumes or settings.runtime_cpu_pinning else None
         try:
             container = self.client.containers.run(
                 meta.image,
@@ -799,6 +842,7 @@ class RuntimeAgentService:
                 volumes=volumes,
                 mem_limit=f"{meta.memory_mb}m",
                 nano_cpus=int(meta.cpu * 1_000_000_000),
+                cpuset_cpus=cpuset,
                 pids_limit=512,
                 shm_size="1g",
                 # 无头模式覆盖镜像入口：不启动桌面，仅保留容器作为进程壳
@@ -836,6 +880,32 @@ class RuntimeAgentService:
             "host_port": None,
             "reused": False,
         }
+
+    # -- 资源隔离：容器内 /proc 虚拟化（lxcfs）+ cpuset --------------------------------------
+
+    def _proc_virtual_volumes(self) -> dict[str, dict[str, str]]:
+        """lxcfs 已挂载时，把虚拟 proc 文件只读挂进容器；不可用则返回空（隔离仍由 cgroup 保证）。"""
+        base = Path(settings.runtime_lxcfs_dir)
+        if not base.is_dir():
+            return {}
+        mounts: dict[str, dict[str, str]] = {}
+        for name in ("meminfo", "cpuinfo", "stat", "uptime", "loadavg"):
+            host_path = base / name
+            if host_path.is_file():
+                mounts[str(host_path)] = {"bind": f"/proc/{name}", "mode": "ro"}
+        return mounts
+
+    def _cpuset_for(self, cpu: int) -> str | None:
+        """把容器绑到前 N 个核（N=CPU 限额）；只在确实存在这么多在线 CPU 时返回。"""
+        try:
+            online = self._online_cpus()
+        except (OSError, ValueError):
+            return None
+        return cpuset_for_online_cpus(online, int(cpu))
+
+    def _online_cpus(self) -> str:
+        """宿主机在线 CPU 列表（测试可覆盖）。"""
+        return Path("/sys/devices/system/cpu/online").read_text(encoding="utf-8").strip()
 
     def get(self, instance_id: str) -> dict[str, Any]:
         try:

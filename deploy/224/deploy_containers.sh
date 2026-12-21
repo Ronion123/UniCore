@@ -16,6 +16,7 @@ docker run -d --name unicore-console --restart unless-stopped --network unicore-
 docker run -d --name unicore-agent --restart unless-stopped --network unicore-net -p 18100:8100 \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v /data/unicore:/runtime-data \
+  -v /var/lib/lxcfs:/var/lib/lxcfs:ro \
   -e RUNTIME_DATA_DIR=/runtime-data \
   -e RUNTIME_HOST_DATA_DIR=/data/unicore \
   -e RUNTIME_AGENT_TOKEN="$RUNTIME_AGENT_TOKEN" \

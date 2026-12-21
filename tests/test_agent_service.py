@@ -17,6 +17,7 @@ from app.runtime_agent.service import (
     AgentInstanceMeta,
     RuntimeAgentService,
     RuntimeAgentServiceError,
+    cpuset_for_online_cpus,
 )
 
 INSTANCE_ID = "33333333-3333-4333-8333-333333333333"
@@ -337,3 +338,60 @@ def test_resources_snapshot(tmp_path):
     assert payload["containers"][0]["cpu_percent"] == 40.0
     assert payload["containers"][0]["memory_usage_bytes"] == 900
     assert payload["gpu"]["available"] is False
+
+
+# ---------------------------------------------------------------------------
+# 资源视图隔离：cpuset 计算 + lxcfs /proc 挂载
+# ---------------------------------------------------------------------------
+
+
+def test_cpuset_for_online_cpus_ranges_and_single():
+    assert cpuset_for_online_cpus("0-39", 8) == "0-7"
+    assert cpuset_for_online_cpus("0-39", 4) == "0-3"
+    assert cpuset_for_online_cpus("0-39", 1) == "0"
+    assert cpuset_for_online_cpus("0-39", 40) == "0-39"
+    # 超额/非法 → None（不绑核，仍由 cpu.max 限额）
+    assert cpuset_for_online_cpus("0-39", 64) is None
+    assert cpuset_for_online_cpus("0-39", 0) is None
+    # 编号不连续（离线核）→ 逐个列出
+    assert cpuset_for_online_cpus("0,2-3", 3) == "0,2,3"
+
+
+def test_upsert_pins_cpuset_and_mounts_lxcfs_when_available(tmp_path, monkeypatch):
+    lxcfs = tmp_path / "lxcfs-proc"
+    lxcfs.mkdir()
+    for name in ("meminfo", "cpuinfo", "stat", "uptime", "loadavg"):
+        (lxcfs / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr("app.runtime_agent.service.settings.runtime_lxcfs_dir", str(lxcfs))
+    monkeypatch.setattr("app.runtime_agent.service.settings.runtime_cpu_pinning", True)
+
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr(service, "_online_cpus", lambda: "0-39")
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: None)
+    service.upsert(_meta(cpu=4, memory_mb=8192))
+    created = fake.containers.created[0]
+    assert created["cpuset_cpus"] == "0-3"
+    assert created["nano_cpus"] == 4_000_000_000
+    vols = created["volumes"]
+    # 工作区仍挂 /workspace；lxcfs 的 5 个虚拟 proc 文件只读挂入
+    assert vols[service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
+    assert vols[str(lxcfs / "meminfo")] == {"bind": "/proc/meminfo", "mode": "ro"}
+    assert vols[str(lxcfs / "cpuinfo")] == {"bind": "/proc/cpuinfo", "mode": "ro"}
+
+
+def test_upsert_without_lxcfs_still_pins_cpuset(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.runtime_agent.service.settings.runtime_lxcfs_dir", str(tmp_path / "no-such-dir"))
+    monkeypatch.setattr("app.runtime_agent.service.settings.runtime_cpu_pinning", True)
+
+    fake = _FakeDocker()
+    service = _service(tmp_path, fake)
+    monkeypatch.setattr(service, "_online_cpus", lambda: "0-39")
+    monkeypatch.setattr(service, "_wait_kasmvnc", lambda *a, **k: None)
+    service.upsert(_meta(cpu=8, memory_mb=16384))
+    created = fake.containers.created[0]
+    assert created["cpuset_cpus"] == "0-7"
+    assert created["mem_limit"] == "16384m"
+    # 没有 lxcfs 目录时不挂 /proc 文件
+    assert created["volumes"][service._host_workspace(WORKSPACE_SUBDIR)]["bind"] == "/workspace"
+    assert all(v["bind"] != "/proc/meminfo" for v in created["volumes"].values())
