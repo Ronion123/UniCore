@@ -4,7 +4,7 @@
 |---|---|
 | 日期 | 2026-12-22 |
 | 目标 | 把 `prototype/console-live.html`（原型修正版单文件前端）重构为规范前端工程 `unicore-web/`，视觉/交互对齐 teachos `main` 前端规范，保证后续业务平台接入后两个产品不割裂 |
-| 结果 | ✅ 产品原型 + `unicore-web` 工程 + 22.244 部署验证（旧栈 18080 与 lab 网关 18443 均 200，0 控制台错误） |
+| 结果 | ✅ 产品原型 + `unicore-web` 工程 + 22.244 部署验证（旧栈 18080 与 lab 网关 18443 均 200，0 控制台错误）；**收尾**：旧前端/旧原型全部删除、控制台免登录（移除网关 `auth_basic`）、文档目录整理（`docs/baseline/`） |
 
 ---
 
@@ -37,7 +37,7 @@
 ### 2.1 产品原型（先看效果）
 
 `prototype/unicore-web-preview.html`（单文件、零依赖、7 屏可切换：总览 / 实例 / 实例详情 / 文件 / 模板 / 镜像 / 镜像仓库）。
-用 design-taste 的 `shoot.mjs` 逐屏截图校验（1440×900）。截图：`.tmp/shots-web/proto-*.png`（临时产物）。
+用 design-taste 的 `shoot.mjs` 逐屏截图校验（1440×900）。**收尾时该原型文件已随 `prototype/` 一起删除**，留存截图见 §4.4（`01-prototype-overview.png`）。
 
 ### 2.2 `unicore-web/` 工程
 
@@ -48,6 +48,60 @@
 - 状态：`store/ui.ts`（新建会话弹窗）、`store/overview.ts`（导航计数/连接态）；`hooks/useAsync.ts`（加载/轮询）
 - 设计令牌：`src/styles/tokens.css`；全部样式 `src/styles/app.less`
 - 工具：`src/utils/format.ts`（时间/大小/规格/状态文案/事件标签，唯一入口）
+
+## 2.3 新旧控制台对比（console-live.html → unicore-web）
+
+> **18443 的浏览器 Basic 认证弹窗不是本次重构引入的**：那是 lab 网关 nginx 的 `auth_basic` 原有行为（旧 `https://…:18443/console-live.html` 同样会弹）。**收尾时已按产品要求移除 `auth_basic`**（容器中心暂不需要登录模块）：控制台与同源管理 API 免登录，网关仍为 `/api/admin/` 注入内部管理令牌。旧 `console-live.html` 已删除。
+
+| 维度 | 旧 `console-live.html` | 新 `unicore-web` |
+|---|---|---|
+| 前端形态 | 单文件 128KB（vanilla JS + inline CSS） | React 18 + TS + Vite 6 + AntD 5 工程（26 文件 6,157 行） |
+| 设计体系 | 自定 `--p-*`/`--uc-*` + Google Fonts Outfit / DM Mono | `--uc-*` tokens 同值对齐 teachos `teaching-tokens.css`；系统字体栈；antd 主题同 teachos |
+| 主色 | `#1a4be0` | `#4f46e5`（teaching-tokens 靛蓝） |
+| 壳 | 顶部黑色信息条 + 侧栏 + 内容 | 侧栏 240（可收起 72）+ 顶栏 56 + 内容；面包屑 + 连接态 + 新建会话 + 头像 |
+| 总览 | 4 统计卡 + 创建队列 + 最近事件 | 6 项统计条 + 活动实例表 + 最近事件（双行）+ 快捷入口 tiles + 队列（非空时显示） |
+| 实例表格 | 实例 / 状态 / 会话 / 外部用户 / 规格 / 运行时 / 节点 | + 模板、+ 入口（VNC / 网页 / 无入口）、状态分段筛选 |
+| 实例详情 | 4 页签（概览 / 桌面 / 文件 / 日志） | 4 页签（概览 / **入口** / 文件 / 日志）+ 状态/规格 chips + `?tab=` 深链 |
+| 模板 | 扁平版本表 | 卡片头（名称 + code + 状态 + 操作）+ 授权平台 chips + 版本表（版本 / 状态 / 镜像 / 规格·入口） |
+| 镜像 | 版本表 | + 来源列（仓库导入 / 手工登记）、+ 预热按钮（`@sha256:` 已发布版本）、发布/停用/草稿编辑 |
+| 镜像仓库 | 健康 chip + 健康带 | 健康卡片（健康检查 / 项目访问 / 节点 / 成功·失败 / 仓库数 / 检查时间 / 示例路径）+ 浏览导入（Harbor artifacts） |
+| 平台 | 列表 + 弹窗 | 同能力，弹窗分区（基本信息 / 公钥 / 配额 / 回调密钥），一次性 secret 展示 |
+| 审计 | 列表 | + 关键词搜索 |
+| 响应式 | 固定桌面布局 | ≤960px 隐藏侧栏、单列表单、表格横向滚动 |
+| 代码组织 | 全局 state + 手写 DOM 字符串 | 页面组件化 + api 层 + `useAsync` 轮询 + zustand store + utils |
+
+另外修复：旧 `console-live.html` 在启动时给「文件」页签才渲染的 `#file-upload-input` 直接 `addEventListener`，导致整段启动脚本抛错、页面打不开 —— 改为 `document` 事件委托后旧控制台恢复正常（已重新部署 18080 与 18443 两处）。
+
+截图对照：`docs/screenshots/unicore-web/00-old-console-overview.png`（旧）vs `02-console-overview.png`（新）。
+
+### 2.4 收尾（2026-12-22 下午）：只保留新界面 + 免登录 + 文件结构整理
+
+**删除旧界面与旧原型：**
+
+- `prototype/` 整个目录：`console-live.html`、`console.css`、`console.html`、`index.html`、`architecture.html`、`DECISIONS.md`、`README.md`、`RESEARCH.md`、`unicore-web-preview.html`；
+- 旧控制台测试：`scripts/e2e_console.mjs`、`tests/console_harbor.cjs`；
+- 服务器两端旧站点文件：`/data/unicore/prototype/*` 与 `/data/uc-harbor-lab/prototype/*`（含 `console-live.html`/`console.css`）。
+
+**目录结构整理：**
+
+- 根目录 4 份大文档移入 `docs/baseline/`：产品需求与分阶段开发实施基线、跨平台架构分析与实施建议、统一容器与虚拟化管理中心现状梳理基线、自建云实训资源平台调研分析与建设方案；README / 0016 等引用已更新；
+- 前端只有一个入口：`unicore-web/`（唯一前端）；站点目录统一为「`unicore-web/dist` 的构建产物」；
+- 站点目录改名：旧栈 `/data/unicore/site/`（原 `/data/unicore/prototype/`），lab `/data/uc-harbor-lab/unicore-web/dist/`（原 `/data/uc-harbor-lab/prototype/`）；更新 `deploy/224/deploy_containers.sh`、`deploy/harbor-lab/compose.yml`。
+
+**免登录（容器中心暂不需要登录模块）：**
+
+- `deploy/harbor-lab/nginx.conf` 8443 server 移除 `auth_basic` / `auth_basic_user_file`；`index console-live.html` → `index index.html`；删除 `/unicore-web/` 子路径 location（新控制台直接在 `/`）；
+- `deploy/harbor-lab/compose.yml` 移除 `htpasswd` 挂载；站点挂载改为 `../../unicore-web/dist:/site:ro`；
+- 网关仍保留 `include /tls/admin.conf`（为同源 `/api/admin/` 注入 `X-UniCore-Admin-Token`）、`Sec-Fetch-Site: cross-site → 403` 与 8445 业务 API（RS256 JWT）/ 8444 实例入口（短期票据）的原有保护；
+- 旧栈 18080 仍为静态托管同一份 `dist/`（API 走 `:18000`，无鉴权）。
+
+**访问入口（收尾后）：**
+
+| 入口 | 地址 | 登录 |
+|---|---|---|
+| lab 网关控制台（主） | `https://192.168.22.244:18443/` | 免登录（自签证书） |
+| 旧栈控制台 | `http://192.168.22.244:18080/` | 免登录 |
+| 旧 `console-live.html` / `console.html` / `architecture.html` | — | 已删除 |
 
 ## 3. 页面与功能映射（console-live.html → unicore-web）
 
@@ -77,32 +131,34 @@
 
 | 入口 | 地址 | 状态 |
 |---|---|---|
-| 旧栈新控制台 | `http://192.168.22.244:18080/unicore-web/` | 200（API 走 `http://192.168.22.244:18000`，CORS `*`） |
-| lab 网关新控制台 | `https://192.168.22.244:18443/unicore-web/` | 200（Basic 认证 + 同源 `/api/admin/v1/runtime`） |
-| 旧原型控制台 | `.../console-live.html`（18080/18443） | 保持 200（对照/回退） |
+| 旧栈控制台 | `http://192.168.22.244:18080/` | 200（API 走 `http://192.168.22.244:18000`，CORS `*`） |
+| lab 网关控制台 | `https://192.168.22.244:18443/` | 200（免登录，自签证书；同源 `/api/admin/v1/runtime`） |
+| 旧 `console-live.html` | 18080 / 18443 原路径 | 已删除（404） |
 
-- 文件位置：`/data/unicore/prototype/unicore-web/` 与 `/data/uc-harbor-lab/prototype/unicore-web/`
-- lab 网关 `nginx.conf` 新增：
-  ```
-  location /unicore-web/ {
-      index index.html;
-      try_files $uri $uri/ =404;
-  }
-  ```
-  并 `docker restart uc-harbor-lab-gateway-1`（文件 bind mount 在 host 改 inode 后需重启才生效）。
+- 站点文件位置：`/data/unicore/site/`（旧栈）与 `/data/uc-harbor-lab/unicore-web/dist/`（lab）
+- lab 网关 `nginx.conf`：8443 server `root /site; index index.html;`，无 `auth_basic`；`location /api/admin/` 仍 `include /tls/admin.conf`。
+- 改 nginx/compose 后：`docker compose --env-file /data/uc-private/demo.env -f deploy/harbor-lab/compose.yml up -d --force-recreate gateway`（或重启 gateway 容器）。
 
-### 4.3 交互冒烟（CDP headless Chrome，`http://192.168.22.244:18080/unicore-web/`）
+### 4.3 交互冒烟（CDP headless Chrome，`http://192.168.22.244:18080/`）
 
 - 9 个路由全部加载、无 `.uc-alert`、无控制台错误；
 - 总览：真实数据（5 模板 / 4 镜像 / 1 平台 / 17 会话 / 3 规格）；活动实例、最近事件渲染正常；
 - 弹窗：新建会话、新建模板、新建模板版本（全部字段）均打开；模板下拉选项 5 个；
 - 实例详情 4 个页签（概览/入口/文件/日志）渲染；文件页签显示真实工作区条目（`lost+found`）；
 - **通过 UI 新建会话成功**：选模板 → 提交 → 跳转 `#/instances` 且表格 1 → 2 行；
-- lab 网关（18443，Basic 认证 + 自签证书）总览/镜像仓库/模板页加载：`Harbor 私有验证库` 健康卡片完整（节点已缓存、成功 1117、失败 0、仓库 7、检查时间），0 控制台错误。
+- lab 网关（18443，自签证书；当时仍有 Basic 认证，收尾后已移除）总览/镜像仓库/模板页加载：`Harbor 私有验证库` 健康卡片完整（节点已缓存、成功 1117、失败 0、仓库 7、检查时间），0 控制台错误。
+
+### 4.4 截图
+
+- 产品原型：`docs/screenshots/unicore-web/01-prototype-overview.png`
+- 新控制台总览：`docs/screenshots/unicore-web/02-console-overview.png`
+- 新控制台模板：`docs/screenshots/unicore-web/03-console-templates.png`
+- 新控制台文件页签：`docs/screenshots/unicore-web/04-console-files.png`
+- lab 网关（18443）镜像仓库：`docs/screenshots/unicore-web/05-lab-registries.png`
 
 ## 5. 已知边界
 
-1. **旧控制台未下线**：`console-live.html` 仍在原路径；新控制台在 `/unicore-web/`。是否把 `/` 与 `console-live.html` 切到新页面待确认（切流后保留旧页面作回退）。
+1. **旧控制台已删除**：`prototype/` 与服务器旧站点文件均已移除；控制台只有 `unicore-web` 一套，`/` 即新控制台（18080 与 18443 同源）。历史设计文档（0011–0017）中的旧截图与文字保留作档案。
 2. **HashRouter**：URL 形如 `#/instances`；静态托管下刷新不 404 的代价。
 3. **移动端**：≤960px 隐藏侧栏 + 表格横向滚动 + 单列表单（基础响应式），没有做手机专属导航（管理端以桌面为主）。
 4. **构建产物未入库**：`dist/` 在 `.gitignore`；部署前需 `npm run build`。
@@ -114,5 +170,5 @@
 
 - [010 · 启动项入口与文件管理](010-启动项入口与文件管理.md)（旧控制台功能来源）
 - [011 · 镜像仓库对接](011-镜像仓库对接.md) · [013 · 私有 Harbor 隔离联调](013-私有Harbor隔离联调.md)
-- 原型：`prototype/unicore-web-preview.html`
-- 工程：`unicore-web/README.md`
+- 工程：`unicore-web/README.md` · 截图：`docs/screenshots/unicore-web/`
+- 设计参考：`docs/baseline/UniCore 产品需求与分阶段开发实施基线.md`

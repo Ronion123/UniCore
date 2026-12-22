@@ -6,27 +6,30 @@
 
 教师与学生始终留在各自业务平台中使用环境，不登录本平台。
 
+业务方从 [标准接入与实测记录](docs/runbooks/015-业务平台标准接入与API联调.md) 开始，配合 [OpenAPI 3.1](docs/contracts/unicore-openapi.yaml) 和 [Python 客户端示例](examples/unicore_client.py) 使用。192.168.22.244 的隔离联调环境已完成六个模板的业务 API 验收，原平台未切流。
+
 ---
 
 ## 当前状态
 
-**A① 批 1 + 批 2 + 批 3 与实时控制台已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
+**A① 批 1 + 批 2 + 批 3 与控制台已落地**：从 `embodied-sim-platform` 的「容器资源管理」整体搬出，成为独立的运行时服务
 （决策见 [ADR-0004](<./docs/adr/0004-容器资源管理以搬出方式落地.md>)，实施记录见
 [design 0008](<./docs/design/0008-批1抽取实施记录.md>)、[0009](<./docs/design/0009-批2抽取实施记录.md>)、
 [0010](<./docs/design/0010-批3抽取实施记录.md>)、[0011](<./docs/design/0011-控制台接真实API.md>)、
 [0012](<./docs/design/0012-模板平台表单与免登录控制台.md>)、[0013](<./docs/design/0013-镜像管理表单.md>)、[0014](<./docs/design/0014-资源规格管理表单.md>)、[0015](<./docs/design/0015-草稿镜像版本编辑.md>)、[0016 总体架构](<./docs/design/0016-容器资源中心总体架构.md>)）。
-> **架构图（HTML）**：[`prototype/architecture.html`](<./prototype/architecture.html>) —— 分层总览、代码地图、对象模型、Harbor 入库、启动链路、访问与文件、多节点与 50+ 容量、现状差距、速查（本地演示 `http://127.0.0.1:18080/architecture.html`）。
-> **当前联调环境（单节点）**：已部署到 **`192.168.22.244`（yhsz-server）** —— 控制台 <http://192.168.22.244:18080/console-live.html>（免登录）、API <http://192.168.22.244:18000/healthz>；部署记录 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>)。开发机旧演示栈仍在（与新环境无关）。
+> **控制台**：[`unicore-web/`](<./unicore-web/README.md>) —— React 18 + TypeScript + Vite + Ant Design 5 工程（对齐 teachos `main` 设计规范，见 [runbook 016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)）；**免登录**。
+> **当前联调环境**：**`192.168.22.244`（yhsz-server）** —— 控制台 <https://192.168.22.244:18443/>（免登录）、业务平台 API <https://192.168.22.244:18445/api/v1>、Harbor <https://192.168.22.244>；单节点旧栈 <http://192.168.22.244:18080/> 也托管同一新控制台。部署记录 [runbook 013](<./docs/runbooks/013-私有Harbor隔离联调.md>) / [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>)。
+> **总体架构**：[docs/design/0016](<./docs/design/0016-容器资源中心总体架构.md>)（文字版）+ 架构图 `docs/design/screenshots/architecture-top.png`。
 
 | 项 | 状态 |
 |---|---|
 | 需求与分阶段基线 | **v1.5** |
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
-| 代码 | **批 1–3 + 控制台 + 模板/平台/镜像/规格/草稿版本编辑 + 资源视图/磁盘隔离**：`app/` 31 文件 ~8,000 行；17 张表；测试 **84 通过**；E2E 批 2 27/27、批 3 37/37、控制台 53/53 |
+| 代码 | **批 1–3 + 控制台 + 模板/平台/镜像/规格/草稿版本编辑 + 资源视图/磁盘隔离 + 私有 Harbor 接入**：`app/` 36 文件 ~8,600 行；测试 **123 通过**；前端 `unicore-web/` 26 文件 6,157 行 |
 | 模板 / 平台接入 / 回调 | 已完成（模板层、RS256 开放 API、平台配额、幂等、webhook） |
-| 实时控制台 | **已完成**：`prototype/console-live.html` —— 总览/实例/模板/镜像/资源规格/平台/节点/审计；新建会话（可选模板与规格）、启停/释放、日志、桌面入口；**模板 / 平台 / 镜像 / 资源规格管理表单**（建模板/版本/发布/授权/删除；接入平台/公钥/配额/轮换密钥/删除；登记/编辑/删除镜像、新增/编辑草稿/发布/停用版本；规格新建/编辑/删除/设为默认） |
-| 管理端登录 | **暂缓**（按产品要求）；共享 token 也不再需要 —— 控制台**打开即进**，管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；仅作可选兜底） |
-| 设计原型 | 3 份 HTML 原型已定稿（`prototype/`）；`console.html` 为静态样例，实时版为 `console-live.html` |
+| 实时控制台 | **已完成（unicore-web）**：总览/实例/实例详情（概览·入口·文件·日志）/模板/镜像/镜像仓库/资源规格/平台接入/节点/审计；新建会话、启停/释放、入口票据、文件管理、镜像预热、Harbor 浏览导入、平台公钥/配额/回调密钥；旧 `prototype/console-live.html` 已删除（[016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)） |
+| 管理端登录 | **暂缓**（按产品要求）；控制台**打开即进**（18443 网关的 Basic 认证已移除）；管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；lab 网关实现同源注入） |
+| 前端规范 | 对齐 teachos `main` 设计体系：`--uc-*` tokens 同值映射 `teaching-tokens.css`、AntD 主题同源、系统字体栈；见 [unicore-web/README.md](<./unicore-web/README.md>) |
 | 联调部署 | **单节点已上线（2026-12-18）**：`192.168.22.244`（Docker 29.1.3 + 控制面 + PG + Node Agent + 控制台 + KasmVNC 桌面，`RUNTIME_MULTI_NODE=false`）；详见 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>) |
 | 容器隔离增强 | **2026-12-21 已上线**：① 资源视图 — lxcfs 虚拟 `/proc` + cpuset 让容器内 `free -h`/`nproc` 显示自身限额（[008](<./docs/runbooks/008-容器资源视图隔离-lxcfs与cpuset.md>)）；② 工作区硬配额 — 每实例 ext4 loop 卷（`workspace.quota_gb`，默认 20G），`df -h /workspace` 显示固定容量、写满 ENOSPC（[009](<./docs/runbooks/009-工作区磁盘配额-loop卷.md>)） |
 | 启动项入口 + 文件管理 | **2026-12-21 已上线**：启动项支持 `access_mode=vnc/http/none`、`mount_path`、`command`、`env`；Agent 通用 HTTP+WS 反代（code-server 网页入口已跑通）；控制面文件代理 + 控制台「文件」页签（[010](<./docs/runbooks/010-启动项入口与文件管理.md>)） |
@@ -46,7 +49,7 @@
 > **P3 · 生命周期三分。**
 > `Session`、`Instance`、`Workspace` 是三个独立生命周期的对象。容器 ID 不得充当 Session ID；实例销毁不得导致 Workspace 数据销毁。
 
-完整约束见 [产品需求与分阶段开发实施基线 §0](<./UniCore 产品需求与分阶段开发实施基线.md>)。
+完整约束见 [产品需求与分阶段开发实施基线 §0](<./docs/baseline/UniCore 产品需求与分阶段开发实施基线.md>)。
 
 ---
 
@@ -56,7 +59,7 @@
 
 | # | 文档 | 作用 |
 |---|---|---|
-| 1 | [UniCore 产品需求与分阶段开发实施基线](<./UniCore 产品需求与分阶段开发实施基线.md>) | **开发依据**：产品定义、双运行时架构、数据模型、RuntimeAdapter 契约、Harbor 两层架构、API 与安全规范、分阶段计划与验收、Vibe Coding 约束 |
+| 1 | [UniCore 产品需求与分阶段开发实施基线](<./docs/baseline/UniCore 产品需求与分阶段开发实施基线.md>) | **开发依据**：产品定义、双运行时架构、数据模型、RuntimeAdapter 契约、Harbor 两层架构、API 与安全规范、分阶段计划与验收、Vibe Coding 约束 |
 | 2 | [docs/adr/0001 教学平台主线与远程连接定位](<./docs/adr/0001-教学平台主线与远程连接定位.md>) | 已锁定决策 D1/D2/D3 的决策记录 |
 | [docs/adr/0002 控制面与 Agent 的语言选择](<./docs/adr/0002-控制面与Agent的语言选择.md>) | v3：Java 17，作用域收窄为「新增独立服务」 |
 | [docs/adr/0003 不继承既有引擎与彻底解耦](<./docs/adr/0003-不继承既有引擎与彻底解耦.md>) | 排除 lab-engine 与 Java 退役资产 |
@@ -81,15 +84,16 @@
 | [docs/design/0013 镜像管理表单](<./docs/design/0013-镜像管理表单.md>) | 镜像登记/编辑/删除、版本新增/发布/停用；E2E 扩到 43 项 |
 | [docs/design/0014 资源规格管理表单](<./docs/design/0014-资源规格管理表单.md>) | 规格新建/编辑/删除/设为默认；新建会话可选规格；E2E 扩到 50 项 |
 | [docs/design/0015 草稿镜像版本编辑](<./docs/design/0015-草稿镜像版本编辑.md>) | 草稿版本内容编辑（版本号锁定）；发布后不可编辑；E2E 扩到 53 项 |
-| [docs/design/0016 容器资源中心总体架构](<./docs/design/0016-容器资源中心总体架构.md>) | **总体架构文字版**：分层、组件、数据模型、Harbor 入库、启动链路、访问/文件、多节点容量、现状差距；配图 `prototype/architecture.html` |
+| [docs/design/0016 容器资源中心总体架构](<./docs/design/0016-容器资源中心总体架构.md>) | **总体架构文字版**：分层、组件、数据模型、Harbor 入库、启动链路、访问/文件、多节点容量、现状差距 |
 | [docs/contracts/unicore-openapi.yaml](<./docs/contracts/unicore-openapi.yaml>) | 业务平台开放 API 契约（批 3 使用） |
 
 ### 背景材料
 
 | 文档 | 说明 |
 |---|---|
-| [UniCore 跨平台架构分析与实施建议](<./UniCore 跨平台架构分析与实施建议.md>) | 对 7 个同级仓库与 3 份讨论记录的实证分析（含 12 项关键发现、风险清单） |
-| [统一容器与虚拟化管理中心_现状梳理与下一步实施基线](<./统一容器与虚拟化管理中心_现状梳理与下一步实施基线.md>) | 讨论整理版产品基线（已被 v1.x 基线取代，仅作背景） |
+| [UniCore 跨平台架构分析与实施建议](<./docs/baseline/UniCore 跨平台架构分析与实施建议.md>) | 对 7 个同级仓库与 3 份讨论记录的实证分析（含 12 项关键发现、风险清单） |
+| [统一容器与虚拟化管理中心_现状梳理与下一步实施基线](<./docs/baseline/统一容器与虚拟化管理中心_现状梳理与下一步实施基线.md>) | 讨论整理版产品基线（已被 v1.x 基线取代，仅作背景） |
+| [自建云实训资源平台调研分析与建设方案](<./docs/baseline/自建云实训资源平台调研分析与建设方案.md>) | 自建云实训平台调研（背景材料） |
 | [.shares/](<./.shares/README.md>) | 三份 ChatGPT 讨论记录的本地转录 |
 
 ---
@@ -97,15 +101,20 @@
 ## 仓库结构
 
 ```
-app/           运行时服务（Python / FastAPI，搬自 embodied-sim-platform）
-  runtime_agent/  Node Agent（独立进程：容器生命周期/文件/VNC 反代/心跳）
+app/           运行时服务（Python / FastAPI）
+  runtime_agent/  Node Agent（独立进程：容器生命周期/文件/HTTP 反代/心跳/拉取）
   routers/     管理端 API（目录/模板/平台/会话/控制台聚合）+ 平台开放 API + 节点 API
-db/init/       编号 SQL 迁移（001_init.sql 9 表；002_batch3.sql 模板层/平台/回调 8 表）
-tests/         pytest（76 用例）
-scripts/       端到端冒烟（桩 Agent + 控制面 + 真实 PG16）
-deploy/        docker-compose（控制面 + PG；节点 Agent 单独 compose）+ deploy/224/（22.244 单节点实际部署：重建脚本 + env 样例）
-docs/          adr / design / contracts / runbooks
-prototype/     控制台原型 + 总体架构图（architecture.html）+ 调研 + 决策单
+db/init/       编号 SQL 迁移（001_init → 006_private_registry）
+unicore-web/   **唯一前端**：React 18 + TS + Vite + Ant Design 5（设计令牌对齐 teachos）
+tests/         pytest（123 用例）
+scripts/       后端端到端冒烟（桩 Agent + 控制面 + 真实 PG16）/ 桩 webhook
+examples/      业务平台客户端示例（unicore_client.py）
+deploy/
+  harbor-lab/  22.244 联调栈（Compose + 网关 nginx + 模板/发布/验收脚本 + 控制台静态站）
+  volume-helper/  工作区 ext4 loop 卷 helper
+  mujoco-desktop/ MuJoCo 实训镜像构建
+  224/         22.244 单节点旧栈部署（重建脚本 + env 样例）
+docs/          adr / design / contracts / runbooks / screenshots / baseline（产品需求与调研基线）
 ```
 
 ---
@@ -143,7 +152,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 已具备：Node Agent 与会话生命周期（建会话 → 调度派发 → 容器 → 桌面票据 → 日志 → 启停/释放）、
 模板层（code + 发布版本 + 授权）、平台接入（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）、
-实时控制台（`prototype/console-live.html`，**打开即进**；模板 / 平台 / 镜像 / 资源规格管理表单已内置）。
+控制台（`unicore-web/`，**打开即进**；模板 / 平台 / 镜像 / 镜像仓库 / 资源规格管理表单已内置）。
 
 控制台本地打开方式见 [docs/runbooks/003-本地启动演示栈.md](<./docs/runbooks/003-本地启动演示栈.md>)。
 

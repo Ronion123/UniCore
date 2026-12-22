@@ -1,7 +1,7 @@
 /**
  * 控制面 API 客户端。
  *
- * 基址规则（与旧 console-live 保持一致，兼容两种部署）：
+ * 基址规则（兼容两种部署）：
  * - HTTPS 网关（18443）：同源 `/api/admin/v1/runtime`（nginx 反代到 control）；
  * - HTTP 旧栈（18080 控制台 + 18000 API）：`http://<host>:18000`；
  * - 可用 `?api=http://host:18000` 显式覆盖。

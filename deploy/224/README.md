@@ -30,7 +30,7 @@ bash /data/unicore/deploy_containers.sh
 UC_IMAGE=unicore/api:20261218 bash /data/unicore/deploy_containers.sh
 ```
 
-验证：`curl http://127.0.0.1:18000/healthz`；`http://127.0.0.1:18080/console-live.html`。
+验证：`curl http://127.0.0.1:18000/healthz`；`http://127.0.0.1:18080/`（unicore-web 新控制台，免登录）。
 
 ## 说明
 
@@ -38,5 +38,5 @@ UC_IMAGE=unicore/api:20261218 bash /data/unicore/deploy_containers.sh
 - Agent 挂 `/data/unicore:/runtime-data` 并设置 `RUNTIME_HOST_DATA_DIR=/data/unicore`；工作区实际路径 `/data/unicore/workspaces/ws_*/workspace`。
 - `CONSOLE_AGENT_BASE=http://192.168.22.244:18100` 用于单节点模式下浏览器直连 Agent（VNC 入口）；接网关后应留空并改用 `/stream/{node}`。
 - 控制面镜像由开发机 `docker build -t unicore/api:local .` 生成，`docker save` → scp → `docker load` 到 22.244（服务器无外网）。
-- 修改 `prototype/` 后只需把文件 scp 到 `/data/unicore/prototype/`（控制台容器只读挂载，无需重启）。
+- 控制台静态站由 `unicore-web/` 构建（`npm run build` → `dist/`），产物同步到 `/data/unicore/site/`；控制台容器只读挂载该目录（无需重启）。
 - 真实 token 只在 `/data/unicore/unicore.env`（600）；本目录样例是占位符。

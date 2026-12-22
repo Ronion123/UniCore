@@ -10,7 +10,7 @@ docker network inspect unicore-runtime >/dev/null 2>&1 || docker network create 
 docker rm -f unicore-console unicore-agent unicore-control >/dev/null 2>&1 || true
 
 docker run -d --name unicore-console --restart unless-stopped --network unicore-net \
-  -p 18080:18080 -v /data/unicore/prototype:/site:ro -w /site \
+  -p 18080:18080 -v /data/unicore/site:/site:ro -w /site \
   "$IMAGE" python3 -m http.server 18080 --bind 0.0.0.0 >/dev/null
 
 docker run -d --name unicore-agent --restart unless-stopped --network unicore-net -p 18100:8100 \

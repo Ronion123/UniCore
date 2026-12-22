@@ -1,9 +1,9 @@
 # unicore-web
 
-UniCore 容器资源中心 · 管理控制台（前端重构版）。
+UniCore 容器资源中心 · 管理控制台（唯一前端，**免登录**）。
 
-替代 `prototype/console-live.html`（原型修正版单文件前端）的规范前端工程：**React 18 + TypeScript + Vite 6 + Ant Design 5.29.3 + Less + Zustand**。
-技术选型与设计体系对齐 **teachos `main` 分支**（`teachos-web`），以保证后续两个平台接入后视觉语言一致、不产生割裂感。
+**React 18 + TypeScript + Vite 6 + Ant Design 5.29.3 + Less + Zustand** 工程；设计体系对齐 **teachos `main` 分支**（`teachos-web`），保证后续两个平台接入后视觉语言一致。
+旧的 `prototype/console-live.html` 原型前端已于 2026-12-22 删除。
 
 ---
 
@@ -27,8 +27,8 @@ npm run typecheck  # 仅类型检查
 
 | 部署方式 | `API_BASE` |
 |---|---|
-| HTTPS 网关（`https://…:18443/unicore-web/`） | 同源 `/api/admin/v1/runtime`（nginx 反代 control） |
-| HTTP 旧栈（`http://…:18080/unicore-web/`） | `http://<host>:18000` |
+| HTTPS 网关（`https://…:18443/`） | 同源 `/api/admin/v1/runtime`（nginx 反代 control，并注入管理令牌） |
+| HTTP 旧栈（`http://…:18080/`） | `http://<host>:18000` |
 | 显式覆盖 | URL 加 `?api=http://host:18000` 或 `?api=https://host:18443` |
 
 控制面路由前缀固定为 `/api/admin/v1/runtime`（`RT_ROOT`）。
@@ -101,16 +101,18 @@ unicore-web/
 
 > 用 HashRouter 是为了静态托管（python http.server / nginx 无 rewrite）下刷新不 404。
 
-## 与旧控制台（`prototype/console-live.html`）的关系
+## 部署形态（免登录）
 
-- 功能对齐：总览、实例（筛选/详情/入口/文件/日志）、模板/版本/授权、镜像/版本/预热、镜像仓库（浏览/导入/健康）、资源规格、平台接入（公钥/配额/轮换/删除）、节点、审计——均已覆盖。
-- 旧文件**保留**（可对照、可回退）；新控制台部署在 `/unicore-web/` 子路径下，旧控制台仍在 `console-live.html`。
-- 新增：统一的侧栏分组导航、响应式（≤960px 隐藏侧栏）、`?tab=` 深链、Harbor 健康卡片、镜像预热任务轮询等。
+- 控制台**免登录**（按产品要求：容器中心暂不需要登录模块）；没有登录页/账号体系。
+- 22.244 lab 网关：`https://192.168.22.244:18443/` —— nginx 根路径直接托管本工程 `dist/`；同源 `/api/admin/` 由网关注入内部管理令牌（浏览器不接触令牌），**无 `auth_basic`**。
+- 22.244 旧栈：`http://192.168.22.244:18080/` —— 静态托管同一份 `dist/`，API 自动指向 `:18000`（无鉴权）。
+- 旧 `console-live.html` 已删除，不再保留回退页。
+- 交互/视觉：统一侧栏分组导航、响应式（≤960px 隐藏侧栏）、`?tab=` 深链、Harbor 健康卡片、镜像预热任务轮询等。
 
 ## 部署（22.244）
 
 1. 构建：`npm run build` → `dist/`；
-2. 上传 `dist/` 到：
-   - 旧栈：`/data/unicore/prototype/unicore-web/`（`http://192.168.22.244:18080/unicore-web/`）
-   - lab 网关：`/data/uc-harbor-lab/prototype/unicore-web/`（`https://192.168.22.244:18443/unicore-web/`）
-3. lab 网关 `nginx.conf` 已加：`location /unicore-web/ { index index.html; try_files $uri $uri/ =404; }`（改完需 `docker restart uc-harbor-lab-gateway-1` 使文件 bind mount 生效）。
+2. 上传 `dist/` 到站点目录（整个目录内容放进去，根下有 `index.html` + `assets/`）：
+   - lab 网关：`/data/uc-harbor-lab/unicore-web/dist/`（`https://192.168.22.244:18443/`）
+   - 旧栈：`/data/unicore/site/`（`http://192.168.22.244:18080/`）
+3. lab 网关由 `deploy/harbor-lab/compose.yml` 把 `../../unicore-web/dist` 挂到 `/site:ro`；nginx 8443 `index index.html`、无 `auth_basic`。改配置后：`docker compose --env-file /data/uc-private/demo.env -f deploy/harbor-lab/compose.yml up -d --force-recreate gateway`。
