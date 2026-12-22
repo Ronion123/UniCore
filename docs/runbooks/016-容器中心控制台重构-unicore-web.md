@@ -144,21 +144,21 @@
 - **数据**：`guide_doc` 表（迁移 `db/init/007_guide_docs.sql`）；管理 API `GET / POST / PATCH / DELETE /api/admin/v1/runtime/guide-docs`
 - **内容模型**：`content` 为 JSON blocks — `p` 段落、`h` 小标题、`note` 提示、`steps` 有序步骤、`image` 截图（`src` / `alt` / `marks`）
   - `marks` 为**百分比坐标** `{x,y,w,h,text}`（相对截图宽高）；前端在截图上叠加红色框 + 编号圆点，并在图下列出同号图例 —— 即「在截图上标记清楚」
-- **手册内容（11 篇）**：快速开始 → 总览 → 新建会话 → 实例列表 → 实例详情（概览/入口/文件/日志）→ 模板 → 镜像 → 镜像仓库 → 资源规格 → 平台接入 → 节点与审计
-  - 18 张真实界面截图：`unicore-web/public/guide/*.png`（1424×805），每张带 2~4 个标注
+- **手册内容（12 篇）**：快速开始 → 总览 → 新建会话 → 实例列表 → 实例详情（概览/入口/文件/日志）→ 模板 → 镜像 → 镜像构建 → 镜像仓库 → 资源规格 → 平台接入 → 节点与审计
+  - 21 张真实界面截图：`unicore-web/public/guide/*.png`（1424×805），每张带 2~7 个标注；新增「镜像构建」3 张（列表 / 构建弹窗 / 日志详情）
   - seed 源：`scripts/guide_docs_seed.json`；同步脚本 `scripts/seed_guide_docs.py`（按 slug upsert，支持 `--base`）
 - **文档管理**（`DocsManagePage`）：列表（顺序 / 文档 / 模块 / 状态 / 更新时间 / 操作：查看·编辑·删除）
   - 新建 / 编辑弹窗：标题、slug、模块、排序、状态（已发布 / 草稿）、摘要 + **内容块编辑器**
   - 块编辑器：切换类型（段落 / 小标题 / 步骤 / 提示 / 截图）、上移 / 下移 / 删除、添加内容块；截图块可选内置截图，标注按 `x,y,w,h,说明` 每行一条
   - 草稿状态的文档不出现在「使用手册」与目录里
-- **验证**：手册页 11 篇目录、截图加载、红框 + 编号 + 图例对齐；模板篇 4 图 12 标注；文档管理列表 11 行；编辑弹窗 6 块回填；新建（段落 + 步骤 + 截图）→ 编辑 → 删除 UI 全链路通过；0 控制台错误
+- **验证**：手册页 12 篇目录、截图加载、红框 + 编号 + 图例对齐；模板篇 4 图 12 标注、镜像构建篇 3 图 14 标注；文档管理列表 12 行；编辑弹窗 6 块回填；新建（段落 + 步骤 + 截图）→ 编辑 → 删除 UI 全链路通过；0 控制台错误
 
 ### 2.7 部署备注（本次）
 
 - 后端：`app/models.py` + `app/schemas.py` + `app/routers/guide_docs.py` + `app/main.py`；迁移 007 已应用于两栈 DB
 - 旧栈 `unicore-control` 之前用旧镜像运行，**缺 006 迁移列**（`instance.image_digest` 等）；同步最新 app 代码后已把 006 一并应用到旧栈 DB（`unicore`），接口恢复
-- 前端 `dist` 同步到两栈站点目录（含 `guide/` 18 张截图）
-- seed 已同步到两栈 API（旧栈 18000 / lab 18443），各 11 篇
+- 前端 `dist` 同步到两栈站点目录（含 `guide/` 21 张截图）
+- seed 已同步到两栈 API（旧栈 18000 / lab 18443），各 12 篇
 
 ## 3. 页面与功能映射（console-live.html → unicore-web）
 
@@ -219,6 +219,10 @@
 - 使用手册 · 标注截图（红框 + 编号 + 图例）：`docs/screenshots/unicore-web/10-docs-marked-figure.png`
 - 文档管理：`docs/screenshots/unicore-web/11-docs-manage.png`
 - 文档编辑弹窗：`docs/screenshots/unicore-web/12-docs-edit.png`
+- 镜像构建列表：`docs/screenshots/unicore-web/13-image-builds.png`
+- 镜像构建弹窗：`docs/screenshots/unicore-web/14-image-build-modal.png`
+- 镜像构建日志详情：`docs/screenshots/unicore-web/15-image-build-detail.png`
+- 手册 · 镜像构建篇（标注）：`docs/screenshots/unicore-web/16-image-build-doc.png`
 
 ## 5. 已知边界
 

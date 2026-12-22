@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { App as AntdApp, Form, Input, InputNumber, Modal } from 'antd';
-import { PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { BuildOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { ImageOut, ImageVersion, ImagePullTask } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
@@ -85,12 +86,15 @@ export default function ImagesPage() {
     <>
       <PageHead
         title="镜像"
-        subtitle="镜像与版本：版本中的 image_ref 与 digest 是实际运行内容；发布后固定，供模板版本选用。版本查看 / 发布 / 预热 / 停用都在行内「版本管理」里。"
+        subtitle="镜像与版本：版本中的 image_ref 与 digest 是实际运行内容；发布后固定，供模板版本选用。版本查看 / 发布 / 预热 / 停用都在行内「版本管理」里；可用「构建镜像」从 Dockerfile 构建并推送到 Harbor。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
               <ReloadOutlined /> 刷新
             </button>
+            <Link className="btn btn--sm" to="/image-builds?new=1">
+              <BuildOutlined /> 构建镜像
+            </Link>
             <button className="btn btn--primary" type="button" onClick={() => setImageModal({ image: null })}>
               <PlusOutlined /> 登记镜像
             </button>

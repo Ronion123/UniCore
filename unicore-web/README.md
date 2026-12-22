@@ -74,6 +74,7 @@ unicore-web/
    │  ├─ InstanceLogsTab.tsx     # 容器日志
    │  ├─ TemplatesPage.tsx       # 模板 + 发布版本 + 授权平台（新建版本表单含 入口/挂载/命令/env/探针）
    │  ├─ ImagesPage.tsx          # 镜像 + 版本 + 预热 + 停用/发布
+   │  ├─ ImageBuildsPage.tsx     # 镜像构建（Dockerfile → 推送 Harbor → 版本草稿）
    │  ├─ RegistriesPage.tsx      # 镜像仓库（健康状态 / 浏览制品 / 按摘要导入 / Harbor artifacts）
    │  ├─ ProfilesPage.tsx        # 资源规格
    │  ├─ PlatformsPage.tsx       # 平台接入（公钥/配额/回调密钥/详情）
@@ -97,6 +98,7 @@ unicore-web/
 | `#/instances/{session_no}/{instance_no}`（可加 `?tab=access\|files\|logs`） | 实例详情 |
 | `#/templates` | 模板 |
 | `#/images` | 镜像 |
+| `#/image-builds`（`?new=1` 自动开构建弹窗） | 镜像构建（构建任务 / 日志 / 取消 / 再次构建） |
 | `#/registries` | 镜像仓库 |
 | `#/profiles` | 资源规格 |
 | `#/platforms` | 平台接入 |
@@ -130,3 +132,11 @@ unicore-web/
 - 手册内容为 `content` blocks：`p` / `h` / `note` / `steps` / `image`（`marks` 为相对截图的百分比坐标 `x,y,w,h,text`，前端渲染红框 + 编号 + 图例）。
 - 内置截图：`public/guide/*.png`（清单见 `src/pages/guideAssets.ts`）。
 - seed：`scripts/guide_docs_seed.json` + `scripts/seed_guide_docs.py`（按 slug upsert，可指向 18000 或 18443）。
+
+
+## 镜像构建（Dockerfile → Harbor）
+
+- 页面：`#/image-builds`（列表 + 构建弹窗 + 日志详情）；入口：侧栏「镜像构建」、镜像页「构建镜像」、`#/image-builds?new=1`。
+- 数据：`image_build` 表（迁移 `db/init/008_image_build.sql`）+ `/api/admin/v1/runtime/image-builds`（GET/POST、GET /{id}、POST /{id}/cancel）。
+- 执行：`app/runtime_builds.py`（builder worker，独立 compose 服务，挂 docker.sock + publisher.json）；
+  构建产物与 Harbor 导入同构（`source=registry`、`image_ref=host/repo@digest`），自动生成镜像版本草稿。

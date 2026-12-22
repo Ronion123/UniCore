@@ -567,3 +567,45 @@ class GuideDoc(Base, TimestampMixin):
         String(16), nullable=False, default="published", server_default=text("'published'")
     )
     content: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+
+
+# ============================ 镜像构建（Dockerfile → Harbor）============================
+
+
+class ImageBuild(Base, TimestampMixin):
+    """一次「Dockerfile 构建 → 推送 Harbor → 生成镜像版本草稿」任务。"""
+
+    __tablename__ = "image_build"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    registry_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("registry.id", ondelete="CASCADE"), nullable=False
+    )
+    repository: Mapped[str] = mapped_column(String(300), nullable=False)
+    tag: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    base_image_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("image_version.id"), nullable=False
+    )
+    base_image_ref: Mapped[str] = mapped_column(Text, nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    allow_network: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    description: Mapped[str | None] = mapped_column(Text)
+    image_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="queued", server_default=text("'queued'")
+    )
+    log: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default=text("''"))
+    digest: Mapped[str | None] = mapped_column(String(80))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    image_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("image.id"))
+    image_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("image_version.id"))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="console", server_default=text("'console'")
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

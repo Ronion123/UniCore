@@ -12,6 +12,7 @@ import NodesPage from './pages/NodesPage';
 import EventsPage from './pages/EventsPage';
 import DocsPage from './pages/DocsPage';
 import DocsManagePage from './pages/DocsManagePage';
+import ImageBuildsPage from './pages/ImageBuildsPage';
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/instances/:sessionNo/:instanceNo" element={<InstanceDetailPage />} />
         <Route path="/templates" element={<TemplatesPage />} />
         <Route path="/images" element={<ImagesPage />} />
+        <Route path="/image-builds" element={<ImageBuildsPage />} />
         <Route path="/registries" element={<RegistriesPage />} />
         <Route path="/profiles" element={<ProfilesPage />} />
         <Route path="/platforms" element={<PlatformsPage />} />

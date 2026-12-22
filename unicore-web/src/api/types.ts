@@ -382,3 +382,38 @@ export interface GuideDocListOut {
   items: GuideDoc[];
   total: number;
 }
+
+
+/* ============================ 镜像构建（Dockerfile → Harbor） ============================ */
+
+export interface ImageBuild {
+  id: string;
+  name: string;
+  registry_id: string;
+  repository: string;
+  tag: string;
+  version: string;
+  base_image_version_id: string;
+  base_image_ref: string;
+  instructions: string;
+  allow_network: boolean;
+  description?: string | null;
+  image_name: string;
+  status: string;
+  log: string;
+  digest?: string | null;
+  size_bytes?: number | null;
+  image_id?: string | null;
+  image_version_id?: string | null;
+  error?: string | null;
+  created_by: string;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at: string;
+}
+
+export interface ImageBuildListOut {
+  items: ImageBuild[];
+  total: number;
+}

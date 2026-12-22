@@ -4,6 +4,7 @@ import {
   ApiOutlined,
   AppstoreOutlined,
   BookOutlined,
+  BuildOutlined,
   CloudServerOutlined,
   ClusterOutlined,
   ContainerOutlined,
@@ -37,6 +38,7 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { to: '/templates', label: '模板', icon: <ContainerOutlined />, countKey: 'templates' },
       { to: '/images', label: '镜像', icon: <PictureOutlined />, countKey: 'images' },
+      { to: '/image-builds', label: '镜像构建', icon: <BuildOutlined /> },
       { to: '/registries', label: '镜像仓库', icon: <DatabaseOutlined /> },
       { to: '/profiles', label: '资源规格', icon: <SlidersOutlined />, countKey: 'profiles' },
     ],
@@ -60,6 +62,7 @@ const CRUMB: Record<string, string> = {
   '/instances': '实例',
   '/templates': '模板',
   '/images': '镜像',
+  '/image-builds': '镜像构建',
   '/registries': '镜像仓库',
   '/profiles': '资源规格',
   '/platforms': '平台接入',

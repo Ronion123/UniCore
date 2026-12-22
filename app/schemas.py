@@ -653,3 +653,51 @@ class GuideDocOut(BaseModel):
 class GuideDocListOut(BaseModel):
     items: list[GuideDocOut]
     total: int
+
+
+# ============================ 镜像构建（Dockerfile → Harbor）============================
+
+
+class ImageBuildCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    registry_id: uuid.UUID
+    repository: str = Field(min_length=2, max_length=300)
+    tag: str = Field(min_length=1, max_length=128)
+    version: str | None = Field(default=None, max_length=40)
+    image_name: str = Field(min_length=1, max_length=120)
+    base_image_version_id: uuid.UUID
+    instructions: str = Field(default="", max_length=60000)
+    allow_network: bool = False
+    description: str | None = Field(default=None, max_length=500)
+
+
+class ImageBuildOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    registry_id: uuid.UUID
+    repository: str
+    tag: str
+    version: str
+    base_image_version_id: uuid.UUID
+    base_image_ref: str
+    instructions: str
+    allow_network: bool
+    description: str | None = None
+    image_name: str
+    status: str
+    log: str = ""
+    digest: str | None = None
+    size_bytes: int | None = None
+    image_id: uuid.UUID | None = None
+    image_version_id: uuid.UUID | None = None
+    error: str | None = None
+    created_by: str = "console"
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    updated_at: datetime
+
+
+class ImageBuildListOut(BaseModel):
+    items: list[ImageBuildOut]
+    total: int

@@ -19,6 +19,7 @@ from .routers import (
     catalog,
     console,
     guide_docs,
+    image_builds,
     nodes,
     openapi_platform,
     platforms,
@@ -92,6 +93,7 @@ if _origins:
 app.include_router(catalog.router, prefix=settings.admin_prefix)
 app.include_router(templates.router, prefix=settings.admin_prefix)
 app.include_router(guide_docs.router, prefix=settings.admin_prefix)
+app.include_router(image_builds.router, prefix=settings.admin_prefix)
 app.include_router(console.router, prefix=settings.admin_prefix)
 app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)

@@ -2036,3 +2036,58 @@ button.tile {
   }
 }
 
+
+/* ================= 镜像构建（Dockerfile → Harbor） ================= */
+.build-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+}
+
+.build-meta__item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.build-meta__item .k {
+  flex: none;
+  width: 64px;
+  color: var(--uc-text-muted);
+}
+
+.build-meta__item .v {
+  min-width: 0;
+  line-height: 1.6;
+  color: var(--uc-text-secondary);
+  word-break: break-all;
+}
+
+.build-log {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 340px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: var(--uc-font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .build-meta {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+.build-form .ant-form-item {
+  margin-bottom: 12px;
+}

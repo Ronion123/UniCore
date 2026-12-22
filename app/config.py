@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     registry_verify_file: str = ""
     registry_pull_timeout_seconds: int = 1800
     registry_strict: bool = False
+    # 镜像构建（build worker）：publisher robot 凭证 + 超时 / 轮询
+    registry_publish_file: str = ""
+    runtime_build_timeout_seconds: int = 900
+    runtime_build_poll_seconds: float = 2.0
     runtime_managed_label: str = "com.unicore.managed"
 
     # 规格默认值

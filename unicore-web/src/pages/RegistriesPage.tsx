@@ -26,6 +26,7 @@ export default function RegistriesPage() {
   const [editReg, setEditReg] = useState<RegistryItem | null | undefined>(undefined);
   const [browseReg, setBrowseReg] = useState<RegistryItem | null>(null);
   const registries = state.data?.items || [];
+  const harborUrl = registries.find((r) => r.type === 'harbor' && r.endpoint)?.endpoint || '';
 
   async function verify(r: RegistryItem) {
     try {
@@ -62,12 +63,17 @@ export default function RegistriesPage() {
     <>
       <PageHead
         title="镜像仓库"
-        subtitle="对接 Docker Registry v2 / Harbor：浏览制品、按摘要导入为镜像版本、预热到节点。"
+        subtitle="对接 Docker Registry v2 / Harbor：浏览制品、按摘要导入为镜像版本、预热到节点；Harbor 自带控制台可在新标签打开。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
               <ReloadOutlined /> 刷新
             </button>
+            {harborUrl ? (
+              <a className="btn btn--sm" href={harborUrl} target="_blank" rel="noopener noreferrer">
+                打开 Harbor ↗
+              </a>
+            ) : null}
             <button className="btn btn--primary" type="button" onClick={() => setEditReg(null)}>
               <PlusOutlined /> 接入仓库
             </button>
@@ -105,6 +111,11 @@ export default function RegistriesPage() {
                 {hi.label}
               </Chip>
               <span className="actions">
+                {r.type === 'harbor' ? (
+                  <a className="btn btn--sm" href={r.endpoint} target="_blank" rel="noopener noreferrer">
+                    Harbor ↗
+                  </a>
+                ) : null}
                 <button className="btn btn--sm" type="button" onClick={() => verify(r)}>
                   测试
                 </button>

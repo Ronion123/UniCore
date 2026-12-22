@@ -70,6 +70,25 @@ services:
       - /data/uc-private/ca.crt:/private/ca.crt:ro
       - /data/uc-private/keys.json:/private/keys.json:ro
       - /data/uc-private/sign.key:/private/sign.key:ro
+  builder:
+    # 镜像构建 worker：消费 image_build 队列 → Dockerfile 构建 → 推送 Harbor → 生成镜像版本草稿
+    restart: unless-stopped
+    image: unicore/api:local
+    depends_on:
+      pg:
+        condition: service_healthy
+    command: python -m app.runtime_builds
+    environment:
+      DATABASE_URL: postgresql+psycopg://uclab:${POSTGRES_PASSWORD:?}@pg:5432/uclab
+      REGISTRY_CA_FILE: /private/ca.crt
+      REGISTRY_PUBLISH_FILE: /private/publisher.json
+      RUNTIME_BUILD_TIMEOUT_SECONDS: "900"
+      RUNTIME_BUILD_POLL_SECONDS: "2"
+    volumes:
+      - ../../app:/app/app:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/uc-private/ca.crt:/private/ca.crt:ro
+      - /data/uc-private/publisher.json:/private/publisher.json:ro
   gateway:
     restart: unless-stopped
     image: goharbor/nginx-photon:v2.16.0
