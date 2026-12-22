@@ -49,6 +49,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--file", default=str(DEFAULT_SEED))
+    ap.add_argument("--prune", action="store_true", help="删除 seed 中已不存在的文档")
     args = ap.parse_args()
     docs = json.loads(Path(args.file).read_text(encoding="utf-8"))
     ctx = ctx_for(args.base)
@@ -66,8 +67,18 @@ def main() -> int:
             call(args.base, "POST", "/guide-docs", payload, ctx=ctx)
             created += 1
 
+    removed = 0
+    if args.prune:
+        keep = {d["slug"] for d in docs}
+        for slug, doc_id in existing.items():
+            if slug not in keep:
+                call(args.base, "DELETE", f"/guide-docs/{doc_id}", ctx=ctx)
+                removed += 1
+        if removed:
+            print(f"pruned {removed} docs not in seed")
+
     _, after = call(args.base, "GET", "/guide-docs", ctx=ctx)
-    print(f"seed {len(docs)} docs -> created {created}, updated {updated}; total now {after.get('total')}")
+    print(f"seed {len(docs)} docs -> created {created}, updated {updated}, pruned {removed}; total now {after.get('total')}")
     for d in after.get("items", []):
         print(f"  [{d['sort_order']:>3}] {d['slug']:<18} {d['title']}  ({len(d['content'])} blocks)")
     return 0

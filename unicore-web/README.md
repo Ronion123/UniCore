@@ -72,13 +72,12 @@ unicore-web/
    │  ├─ InstanceDetailPage.tsx  # 实例详情（概览 / 入口 / 文件 / 日志）
    │  ├─ InstanceFilesTab.tsx    # 文件浏览 / 上传 / 新建 / 编辑保存 / 删除
    │  ├─ InstanceLogsTab.tsx     # 容器日志
-   │  ├─ TemplatesPage.tsx       # 模板 + 发布版本 + 授权平台（新建版本表单含 入口/挂载/命令/env/探针）
+   │  ├─ TemplatesPage.tsx       # 模板 + 版本管理（新建版本表单含 入口/挂载/命令/env/探针）
    │  ├─ ImagesPage.tsx          # 镜像 + 版本 + 预热 + 停用/发布
    │  ├─ ImageBuildsPage.tsx     # 镜像构建（Dockerfile → 推送 Harbor → 版本草稿）
    │  ├─ RegistriesPage.tsx      # 镜像仓库（健康状态 / 浏览制品 / 按摘要导入 / Harbor artifacts）
    │  ├─ ProfilesPage.tsx        # 资源规格
-   │  ├─ PlatformsPage.tsx       # 平台接入（公钥/配额/回调密钥/详情）
-   │  ├─ NodesPage.tsx           # 节点
+      │  ├─ NodesPage.tsx           # 节点
    │  ├─ EventsPage.tsx          # 审计（搜索）
    │  ├─ DocsPage.tsx            # 使用手册（SOP：目录 + 步骤 + 截图标注）
    │  ├─ DocsManagePage.tsx      # 文档管理（列表 + 块编辑器：段落/步骤/截图+标注）
@@ -101,7 +100,6 @@ unicore-web/
 | `#/image-builds`（`?new=1` 自动开构建弹窗） | 镜像构建（构建任务 / 日志 / 取消 / 再次构建） |
 | `#/registries` | 镜像仓库 |
 | `#/profiles` | 资源规格 |
-| `#/platforms` | 平台接入 |
 | `#/nodes` | 节点 |
 | `#/events` | 审计 |
 | `#/docs` · `#/docs/:slug` | 使用手册（SOP 手册，深链到篇） |
@@ -140,3 +138,12 @@ unicore-web/
 - 数据：`image_build` 表（迁移 `db/init/008_image_build.sql`）+ `/api/admin/v1/runtime/image-builds`（GET/POST、GET /{id}、POST /{id}/cancel）。
 - 执行：`app/runtime_builds.py`（builder worker，独立 compose 服务，挂 docker.sock + publisher.json）；
   构建产物与 Harbor 导入同构（`source=registry`、`image_ref=host/repo@digest`），自动生成镜像版本草稿。
+
+
+## 开放 API 文档（平台内）
+
+- 控制台不再提供「平台接入」页面（原 `PlatformsPage.tsx` / 路由已移除）；平台凭证由 UniCore 侧后台开通。
+- 使用手册内置两篇开放 API 文档（`#/docs/open-api-guide`、`#/docs/open-api-reference`）：
+  Base URL、RS256 JWT 鉴权、幂等、状态机、9 个业务接口（模板 / 可用资源 / 创建·查询·启停·重启·释放会话 / 获取入口）、错误码、webhook。
+- 文档块新增 `code` 类型：`DocsPage` 渲染 `.doc-code`；`DocsManagePage` 可添加「代码 / 接口示例」块。
+- OpenAPI 3.1 契约静态文件：`public/openapi/unicore-openapi.yaml` → `https://192.168.22.244:18443/openapi/unicore-openapi.yaml`。

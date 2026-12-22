@@ -139,6 +139,8 @@ function DocBlockView({ block }: { block: GuideDocBlock }) {
       return <h3 className="doc-h">{block.text}</h3>;
     case 'p':
       return <p className="doc-p">{block.text}</p>;
+    case 'code':
+      return <pre className="doc-code">{block.text}</pre>;
     case 'note':
       return (
         <div className="doc-note">

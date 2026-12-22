@@ -71,3 +71,10 @@ def test_normalize_blocks_rejects_invalid() -> None:
         with pytest.raises(HTTPException) as exc:
             normalize_blocks(bad)
         assert exc.value.status_code == 422
+
+
+def test_normalize_blocks_code() -> None:
+    out = normalize_blocks([{"type": "code", "text": "  GET /api/v1/templates\n\n"}])
+    assert out == [{"type": "code", "text": "  GET /api/v1/templates"}]
+    with pytest.raises(HTTPException):
+        normalize_blocks([{"type": "code", "text": "   "}])

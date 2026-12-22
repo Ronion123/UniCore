@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ApiOutlined,
+  BuildOutlined,
   DatabaseOutlined,
   DeploymentUnitOutlined,
   PlusOutlined,
@@ -94,9 +94,9 @@ export default function OverviewPage() {
           <div className="s">已登记镜像（含版本）</div>
         </div>
         <div className="stat">
-          <div className="k">平台</div>
-          <div className="v">{ov?.platforms.total ?? '—'}</div>
-          <div className="s">已启用 {ov?.platforms.active ?? 0} · 规格 {ov?.profiles.total ?? 0}</div>
+          <div className="k">规格</div>
+          <div className="v">{ov?.profiles.total ?? '—'}</div>
+          <div className="s">资源规格预设（CPU / 内存）</div>
         </div>
       </div>
 
@@ -258,13 +258,13 @@ export default function OverviewPage() {
             </span>
             <span className="tile__arrow">→</span>
           </Link>
-          <Link className="tile" to="/platforms">
+          <Link className="tile" to="/image-builds">
             <span className="tile__ic">
-              <ApiOutlined />
+              <BuildOutlined />
             </span>
             <span>
-              <div className="tile__t">平台接入</div>
-              <div className="tile__d">登记平台 · 授权 · 配额</div>
+              <div className="tile__t">镜像构建</div>
+              <div className="tile__d">Dockerfile → Harbor → 版本草稿</div>
             </span>
             <span className="tile__arrow">→</span>
           </Link>

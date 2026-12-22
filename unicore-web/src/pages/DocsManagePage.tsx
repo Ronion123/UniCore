@@ -174,6 +174,7 @@ const TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'h', label: '小标题' },
   { value: 'steps', label: '步骤（有序）' },
   { value: 'note', label: '提示' },
+  { value: 'code', label: '代码 / 接口示例' },
   { value: 'image', label: '截图（可标注）' },
 ];
 
@@ -206,12 +207,13 @@ function blockToEdit(b: GuideDocBlock): EditBlock {
 function newBlock(type: string): EditBlock {
   if (type === 'steps') return { type: 'steps', itemsText: '第一步\n第二步' };
   if (type === 'image') return { type: 'image', src: 'guide/overview.png', alt: '', marksText: '' };
+  if (type === 'code') return { type: 'code', text: 'GET /api/v1/templates' };
   return { type, text: '' };
 }
 
 function editToBlock(b: EditBlock): GuideDocBlock | null {
   const type = String(b.type || 'p');
-  if (type === 'p' || type === 'h' || type === 'note') {
+  if (type === 'p' || type === 'h' || type === 'note' || type === 'code') {
     const text = String(b.text || '').trim();
     if (!text) return null;
     return { type, text };
@@ -405,12 +407,12 @@ function DocEditorModal({
               </button>
             </div>
 
-            {b.type === 'p' || b.type === 'h' || b.type === 'note' ? (
+            {b.type === 'p' || b.type === 'h' || b.type === 'note' || b.type === 'code' ? (
               <textarea
                 className="blk__text"
-                rows={b.type === 'p' ? 2 : 1}
+                rows={b.type === 'code' ? 5 : b.type === 'p' ? 2 : 1}
                 value={b.text || ''}
-                placeholder={b.type === 'h' ? '小标题' : b.type === 'note' ? '提示文字' : '段落文字'}
+                placeholder={b.type === 'h' ? '小标题' : b.type === 'note' ? '提示文字' : b.type === 'code' ? '代码 / 接口示例（原样显示，等宽字体）' : '段落文字'}
                 onChange={(e) => patch(i, { text: e.target.value })}
               />
             ) : null}
@@ -469,6 +471,9 @@ function DocEditorModal({
           </button>
           <button className="btn btn--sm" type="button" onClick={() => setBlocks((p) => [...p, newBlock('note')])}>
             <PlusOutlined /> 提示
+          </button>
+          <button className="btn btn--sm" type="button" onClick={() => setBlocks((p) => [...p, newBlock('code')])}>
+            <PlusOutlined /> 代码块
           </button>
           <button className="btn btn--sm" type="button" onClick={() => setBlocks((p) => [...p, newBlock('image')])}>
             <PlusOutlined /> 截图

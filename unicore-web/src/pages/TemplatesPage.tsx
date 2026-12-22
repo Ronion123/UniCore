@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { App as AntdApp, Checkbox, Form, Input, InputNumber, Modal, Select } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
-import type { ImageOut, PlatformOut, TemplateOut, TemplateRelease } from '../api/types';
+import type { ImageOut, TemplateOut, TemplateRelease } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
 import { Chip, Empty, LoadingBlock, PageHead } from '../components/ui';
 import { ACCESS_LABEL, RELEASE_STATUS, fmtMem, fmtTimeShort, shortRef } from '../utils/format';
@@ -51,32 +51,21 @@ const TEMPLATE_FILTERS: Array<{ key: 'all' | 'published' | 'draft' | 'disabled';
 
 export default function TemplatesPage() {
   const { message, modal } = AntdApp.useApp();
-  const state = useAsync<{ templates: TemplateOut[]; platforms: PlatformOut[]; images: ImageOut[] }>(
-    async () => {
-      const [t, p, i] = await Promise.all([
-        api.get<{ items: TemplateOut[] }>('/templates'),
-        api.get<{ items: PlatformOut[] }>('/platforms'),
-        api.get<{ items: ImageOut[] }>('/images'),
-      ]);
-      return { templates: t.items || [], platforms: p.items || [], images: i.items || [] };
-    },
-    [],
-  );
+  const state = useAsync<{ templates: TemplateOut[]; images: ImageOut[] }>(async () => {
+    const [t, i] = await Promise.all([
+      api.get<{ items: TemplateOut[] }>('/templates'),
+      api.get<{ items: ImageOut[] }>('/images'),
+    ]);
+    return { templates: t.items || [], images: i.items || [] };
+  }, []);
   const [tplModal, setTplModal] = useState<{ template: TemplateOut | null } | null>(null);
   const [releaseFor, setReleaseFor] = useState<TemplateOut | null>(null);
-  const [authFor, setAuthFor] = useState<TemplateOut | null>(null);
   const [versionsForId, setVersionsForId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft' | 'disabled'>('all');
 
   const templates = state.data?.templates || [];
-  const platforms = state.data?.platforms || [];
   const images = state.data?.images || [];
-  const platformCode = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const p of platforms) map[p.id] = p.code;
-    return map;
-  }, [platforms]);
 
   const counts = useMemo(() => {
     const c = { all: templates.length, published: 0, draft: 0, disabled: 0 };
@@ -122,7 +111,7 @@ export default function TemplatesPage() {
     <>
       <PageHead
         title="模板"
-        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后可由平台授权使用。版本查看 / 发布 / 停用都在行内「版本管理」里。"
+        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后即可用于新建会话。版本查看 / 发布 / 停用都在行内「版本管理」里。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
@@ -142,7 +131,7 @@ export default function TemplatesPage() {
         <div className="panel">
           <Empty
             title="还没有模板"
-            hint="新建模板 → 版本管理里新建版本（选镜像版本、规格与入口）→ 发布 → 授权平台。"
+            hint="新建模板 → 版本管理里新建版本（选镜像版本、规格与入口）→ 发布。"
             action={
               <button className="btn btn--primary" type="button" onClick={() => setTplModal({ template: null })}>
                 新建模板
@@ -190,14 +179,12 @@ export default function TemplatesPage() {
                       <th>状态</th>
                       <th>版本</th>
                       <th className="col-opt">镜像</th>
-                      <th>授权平台</th>
                       <th className="th-act">操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.map((t) => {
                       const latest = t.latest_release || t.releases[0] || null;
-                      const auths = (t.authorized_platform_ids || []).map((pid) => platformCode[pid] || pid);
                       return (
                         <tr key={t.id}>
                           <td>
@@ -232,17 +219,6 @@ export default function TemplatesPage() {
                               <span className="muted">—</span>
                             )}
                           </td>
-                          <td>
-                            {auths.length ? (
-                              <span className="chips-inline">
-                                {auths.map((code) => (
-                                  <Chip key={code}>{code}</Chip>
-                                ))}
-                              </span>
-                            ) : (
-                              <span className="muted">未授权</span>
-                            )}
-                          </td>
                           <td className="act">
                             <span className="act-links">
                               <button
@@ -254,9 +230,6 @@ export default function TemplatesPage() {
                               </button>
                               <button className="act-link" type="button" onClick={() => setVersionsForId(t.id)}>
                                 版本管理
-                              </button>
-                              <button className="act-link" type="button" onClick={() => setAuthFor(t)}>
-                                授权平台
                               </button>
                               <button
                                 className="act-link act-link--danger"
@@ -316,17 +289,6 @@ export default function TemplatesPage() {
         />
       ) : null}
 
-      {authFor ? (
-        <AuthorizeModal
-          template={authFor}
-          platforms={platforms}
-          onClose={() => setAuthFor(null)}
-          onDone={() => {
-            setAuthFor(null);
-            state.reload();
-          }}
-        />
-      ) : null}
     </>
   );
 }
@@ -786,85 +748,6 @@ function ReleaseCreateModal({
           </button>
         </div>
       </Form>
-    </Modal>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* 授权平台                                                            */
-/* ------------------------------------------------------------------ */
-
-function AuthorizeModal({
-  template,
-  platforms,
-  onClose,
-  onDone,
-}: {
-  template: TemplateOut;
-  platforms: PlatformOut[];
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const { message } = AntdApp.useApp();
-  const [checked, setChecked] = useState<string[]>(template.authorized_platform_ids || []);
-  const [busy, setBusy] = useState(false);
-
-  async function submit() {
-    setBusy(true);
-    try {
-      const before = new Set(template.authorized_platform_ids || []);
-      const next = new Set(checked);
-      const tasks: Array<Promise<unknown>> = [];
-      for (const pid of next) {
-        if (!before.has(pid)) tasks.push(api.post(`/templates/${encodeURIComponent(template.id)}/authorize`, { platform_id: pid }));
-      }
-      for (const pid of before) {
-        if (!next.has(pid)) tasks.push(api.del(`/templates/${encodeURIComponent(template.id)}/authorize/${encodeURIComponent(pid)}`));
-      }
-      await Promise.all(tasks);
-      message.success('已保存模板授权');
-      onDone();
-    } catch (e) {
-      message.error((e as Error).message || '保存授权失败');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal open title={`授权平台 · ${template.code}`} onCancel={onClose} footer={null} width={480}>
-      {platforms.length === 0 ? (
-        <Empty title="还没有接入平台" hint="先到「平台接入」登记平台，再回来授权模板。" />
-      ) : (
-        <>
-          <p className="hint" style={{ marginTop: 0 }}>
-            只有被授权的平台才能用此模板创建会话；收回授权会阻止新建、再次启动、重启与新签入口。
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0 16px' }}>
-            {platforms.map((p) => (
-              <label key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <Checkbox
-                  checked={checked.includes(p.id)}
-                  onChange={(e) => {
-                    setChecked((prev) => (e.target.checked ? [...prev, p.id] : prev.filter((x) => x !== p.id)));
-                  }}
-                />
-                <span className="mono">{p.code}</span>
-                <span className="muted">{p.name}</span>
-                <Chip tone={p.status === 'active' ? 'ok' : ''}>{p.status === 'active' ? '启用' : '禁用'}</Chip>
-              </label>
-            ))}
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button className="btn" type="button" onClick={onClose}>
-              取消
-            </button>
-            <button className="btn btn--primary" type="button" onClick={submit} disabled={busy}>
-              {busy ? '保存中…' : '保存授权'}
-            </button>
-          </div>
-        </>
-      )}
     </Modal>
   );
 }

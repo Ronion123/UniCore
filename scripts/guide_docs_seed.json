@@ -9,14 +9,13 @@
     "content": [
       {
         "type": "p",
-        "text": "UniCore 把「镜像 → 模板 → 会话 → 实例」串成一条可复用的交付链路。第一次使用，按下面 7 步走一遍，就能从 0 到 1 交付一个可用环境。"
+        "text": "UniCore 把「镜像 → 模板 → 会话 → 实例」串成一条可复用的交付链路。第一次使用，按下面 6 步走一遍，就能从 0 到 1 交付一个可用环境。"
       },
       {
         "type": "steps",
         "items": [
           "（如果还没有镜像）先去「镜像构建」→ 构建镜像：选基础镜像、写 Dockerfile 指令 → 平台构建并推送到 Harbor → 自动生成镜像版本草稿；到「镜像」点「发布」。",
           "「模板」→ 新建模板（或用已有模板）→ 行内「版本管理」→「新建版本」：选择已发布镜像版本，设置 CPU / 内存 / 入口，保存草稿后再点「发布」。",
-          "同页「授权平台」：勾选允许使用该模板的业务平台（暂未接平台可跳过）。",
           "「实例」或右上角「新建会话」：选择模板、填外部用户 ID 与 TTL，提交创建。",
           "等实例状态变为「运行中」；进入实例详情 →「入口」签发并打开 VNC 桌面或网页入口。",
           "到「文件」页签上传 / 新建 / 编辑作业文件；排查问题看「日志」页签。",
@@ -29,7 +28,7 @@
       },
       {
         "type": "p",
-        "text": "左侧目录从上到下即推荐顺序：总览 → 新建会话 → 实例列表 → 实例详情 → 模板 → 镜像 → 镜像仓库 → 资源规格 → 平台接入 → 节点与审计。每篇都有界面截图，红色编号框与下方同号说明一一对应。"
+        "text": "左侧目录从上到下即推荐顺序：总览 → 新建会话 → 实例列表 → 实例详情 → 模板 → 镜像 → 镜像构建 → 镜像仓库 → 资源规格 → 节点与审计 → 开放 API（两篇）。每篇都有界面截图，红色编号框与下方同号说明一一对应。"
       },
       {
         "type": "image",
@@ -44,7 +43,7 @@
             "h": 4.58
           },
           {
-            "text": "统计条：节点 / 实例 / 会话 / 模板 / 镜像 / 平台 一眼掌握",
+            "text": "统计条：节点 / 实例 / 会话 / 模板 / 镜像 / 规格 一眼掌握",
             "x": 18.52,
             "y": 20.12,
             "w": 78.76,
@@ -55,7 +54,7 @@
             "x": 18.52,
             "y": 36,
             "w": 44.85,
-            "h": 20.46
+            "h": 28.05
           },
           {
             "text": "最近事件：最新 8 条生命周期动态",
@@ -68,7 +67,7 @@
       },
       {
         "type": "note",
-        "text": "业务平台通过 API 调用的接入方法见「平台接入」一篇；本手册聚焦控制台的管理操作。"
+        "text": "平台 / 系统对接见「开放 API」两篇（接入说明与鉴权 / 接口参考）；其余章节聚焦控制台的管理操作。"
       }
     ]
   },
@@ -87,7 +86,7 @@
       {
         "type": "steps",
         "items": [
-          "统计条：节点（单机 / 在线总数）、实例（运行 · 已停止 · 异常）、会话（活跃 · 已关闭）、模板总数、镜像总数、平台（已启用 · 规格数）。",
+          "统计条：节点（单机 / 在线总数）、实例（运行 · 已停止 · 异常）、会话（活跃 · 已关闭）、模板总数、镜像总数、规格（CPU / 内存预设数）。",
           "活动实例：展示运行中的实例与入口；点「打开」直接签发入口，点「查看全部 →」进入实例列表。",
           "最近事件：最新 8 条生命周期事件（创建 / 调度 / 启动 / 释放 / 失败等）；点「全部审计 →」进入审计页。",
           "右上角「新建会话」在任意页面都可以一键进入创建弹窗。"
@@ -106,7 +105,7 @@
             "h": 4.58
           },
           {
-            "text": "统计条：节点 / 实例 / 会话 / 模板 / 镜像 / 平台 一眼掌握",
+            "text": "统计条：节点 / 实例 / 会话 / 模板 / 镜像 / 规格 一眼掌握",
             "x": 18.52,
             "y": 20.12,
             "w": 78.76,
@@ -117,7 +116,7 @@
             "x": 18.52,
             "y": 36,
             "w": 44.85,
-            "h": 20.46
+            "h": 28.05
           },
           {
             "text": "最近事件：最新 8 条生命周期动态",
@@ -346,7 +345,7 @@
   },
   {
     "slug": "templates",
-    "title": "模板：新建模板、发布版本与授权",
+    "title": "模板：新建模板、发布版本与版本管理",
     "module": "模板",
     "summary": "模板由「镜像版本 + 规格 + 入口」构成，版本发布后才能在新建会话中使用。",
     "sort_order": 60,
@@ -354,7 +353,7 @@
     "content": [
       {
         "type": "p",
-        "text": "「模板」页是模板的列表：每行一个模板，所有操作都在行尾的「操作」区（编辑 / 版本管理 / 授权平台 / 删除）。版本明细、发布与停用都在「版本管理」弹窗里。"
+        "text": "「模板」页是模板的列表：每行一个模板，所有操作都在行尾的「操作」区（编辑 / 版本管理 / 删除）。版本明细、发布与停用都在「版本管理」弹窗里。"
       },
       {
         "type": "steps",
@@ -363,7 +362,6 @@
           "新建版本：点行内「版本管理」→「新建版本」→ 选择已发布镜像版本，填版本号、CPU / 内存、运行时形态；按需设置入口（VNC / 网页 / 无入口）、挂载点、启动命令、环境变量、探针 → 创建（生成草稿）。",
           "发布版本：在版本管理弹窗里点草稿行的「发布」；只有草稿版本可以发布，发布后内容固定不可修改。",
           "停用版本：对已发布版本点「停用」。停用后不可再发布（需要新建版本），运行中的实例不受影响。",
-          "授权平台：点行内「授权平台」，勾选允许使用该模板的平台 → 保存授权；未授权平台无法用此模板创建会话。",
           "编辑 / 删除：编辑只改名称与描述；删除会移除模板及其全部版本。"
         ]
       },
@@ -381,16 +379,16 @@
           },
           {
             "text": "版本列：最新版本与版本数",
-            "x": 46.21,
+            "x": 50.53,
             "y": 30.6,
-            "w": 9.76,
+            "w": 11.19,
             "h": 9.08
           },
           {
-            "text": "操作区：编辑 / 版本管理 / 授权平台 / 删除",
-            "x": 81.45,
+            "text": "操作区：编辑 / 版本管理 / 删除",
+            "x": 84.3,
             "y": 30.6,
-            "w": 16.81,
+            "w": 13.97,
             "h": 9.08
           }
         ]
@@ -459,29 +457,8 @@
         ]
       },
       {
-        "type": "image",
-        "src": "guide/template-authorize.png",
-        "alt": "授权平台",
-        "marks": [
-          {
-            "text": "勾选要授权使用该模板的平台",
-            "x": 34.53,
-            "y": 25.67,
-            "w": 1.72,
-            "h": 3.33
-          },
-          {
-            "text": "保存授权",
-            "x": 59.39,
-            "y": 30.39,
-            "w": 6.08,
-            "h": 4.58
-          }
-        ]
-      },
-      {
         "type": "note",
-        "text": "顺序建议：先准备好镜像并发布 → 再用镜像建模板版本并发布 → 最后授权平台。已发布版本不能改，需要调整请新建一个版本。"
+        "text": "顺序建议：先准备好镜像并发布 → 再用镜像建模板版本并发布。已发布版本不能改，需要调整请新建一个版本。"
       }
     ]
   },
@@ -882,117 +859,238 @@
     ]
   },
   {
-    "slug": "platforms",
-    "title": "平台接入：接入平台、公钥、配额与回调密钥",
-    "module": "平台接入",
-    "summary": "业务平台用 RS256 JWT 调用 /api/v1；需要登记验签公钥、设置配额并妥善保管一次性回调密钥。",
+    "slug": "open-api-guide",
+    "title": "开放 API：接入说明与鉴权",
+    "module": "开放 API",
+    "summary": "业务平台对接 UniCore 的入口与鉴权约定：Base URL、RS256 JWT、幂等键、状态机与回调。",
     "sort_order": 100,
     "status": "published",
     "content": [
       {
         "type": "p",
-        "text": "「平台接入」用于登记调用 UniCore 开放 API 的业务平台。平台接入后，模板还需在「授权平台」中授权给它。"
+        "text": "UniCore 通过一组 HTTPS 开放 API 为业务平台提供运行环境：业务后端以平台身份、代当前登录用户申请会话，再用 session_no 管理会话生命周期。对接不在控制台里手工登记 —— 了解下面的接口约定即可直接适配。"
+      },
+      {
+        "type": "h",
+        "text": "服务地址（lab）"
+      },
+      {
+        "type": "code",
+        "text": "业务 API（业务后端调用）   https://192.168.22.244:18445/api/v1\n学员浏览器（入口 URL）     https://192.168.22.244:18444/...\n管理控制台                https://192.168.22.244:18443/\nOpenAPI 3.1 契约          /openapi/unicore-openapi.yaml"
+      },
+      {
+        "type": "h",
+        "text": "统一约定"
       },
       {
         "type": "steps",
         "items": [
-          "接入平台：右上角「接入平台」→ 填平台 code、名称、回调地址（可留空）→ 提交；成功后弹出一行一次性「回调签名密钥」，请立即复制保存（关闭后不再展示）。",
-          "管理：点平台行的「管理」打开弹窗——基本信息（名称 / 状态 / 回调地址）可改并保存。",
-          "验签公钥：填 kid + 公钥 PEM →「登记公钥」；旧公钥可「吊销」（吊销后该 kid 的签名请求被拒绝）。",
-          "平台配额：最大并发会话 / 桌面 / 无头 / CPU / 内存 →「保存配额」。",
-          "回调密钥：点「轮换回调密钥」生成新密钥（旧密钥立即失效，新密钥仅本次展示）。",
-          "删除平台：「删除平台」会移除平台接入配置（不可恢复）。"
+          "请求头 `Authorization: Bearer <JWT>`（RS256，见下）；写操作带 `Idempotency-Key`（≤200 字符，同键同请求幂等）。",
+          "请求 / 响应均为 JSON（UTF-8）；时间用 ISO-8601（UTC，带时区）。",
+          "错误体统一为 {\"detail\": {\"code\": \"UC-xxxx\", \"message\": \"…\"}}；请按 code 分支判断，不要解析 message。",
+          "所有业务接口以平台为隔离边界：只能看到 / 操作本平台的会话与模板。"
         ]
       },
       {
-        "type": "image",
-        "src": "guide/platforms.png",
-        "alt": "平台接入",
-        "marks": [
-          {
-            "text": "接入平台：登记平台 code / 名称 / 回调地址",
-            "x": 90.85,
-            "y": 10.13,
-            "w": 7.48,
-            "h": 4.58
-          },
-          {
-            "text": "平台行：状态 / 回调地址 / 验签公钥数 / 配额",
-            "x": 18.59,
-            "y": 25.13,
-            "w": 79.67,
-            "h": 8.49
-          },
-          {
-            "text": "管理：公钥、配额、回调密钥、删除",
-            "x": 88.25,
-            "y": 25.13,
-            "w": 10.01,
-            "h": 8.49
-          }
+        "type": "h",
+        "text": "鉴权：RS256 JWT"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "业务后端生成 RSA 密钥对（推荐 3072 位）；私钥只保存在业务后端，公钥 PEM + kid 由 UniCore 侧登记（平台 code 作为 iss）。",
+          "每个请求签一个短期 JWT：header 为 {\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"<kid>\"}，claims 为 {\"iss\":\"<平台 code>\",\"sub\":\"<业务用户 ID>\",\"iat\":now,\"exp\":now+300}。",
+          "`sub` 必须取自已登录的业务会话，禁止由前端传入他人 ID；external_user_id 如显式传入必须与 sub 一致。",
+          "签名用 RSASSA-PKCS1-v1_5 + SHA-256；UniCore 校验签名、kid、iss、exp/iat（默认允许 60 秒时钟偏差）。"
         ]
       },
       {
-        "type": "image",
-        "src": "guide/platform-detail.png",
-        "alt": "平台管理弹窗 · 上（基本信息 / 公钥）",
-        "marks": [
-          {
-            "text": "基本信息：名称 / 状态 / 回调地址",
-            "x": 24.17,
-            "y": 27.21,
-            "w": 50.6,
-            "h": 7.31
-          },
-          {
-            "text": "验签公钥（RS256）：kid + 状态 + 吊销",
-            "x": 24.17,
-            "y": 54.91,
-            "w": 50.6,
-            "h": 6.19
-          },
-          {
-            "text": "登记公钥：kid + 公钥 PEM → 登记公钥",
-            "x": 24.17,
-            "y": 83.78,
-            "w": 5.52,
-            "h": 4.08
-          }
+        "type": "code",
+        "text": "POST /api/v1/sessions\nAuthorization: Bearer <JWT>\nIdempotency-Key: <attempt-key>\nContent-Type: application/json\n\n{\"template_code\":\"ros2-humble-mujoco-vnc\",\"session_name\":\"机械臂实训\",\"ttl_minutes\":90}"
+      },
+      {
+        "type": "h",
+        "text": "幂等与重试"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "POST /sessions：同平台内 Idempotency-Key + 相同请求体 → 返回原会话（重放不会重复创建）；默认保存 24 小时。",
+          "换用户 / 操作 / 参数 / 业务尝试必须换键；超时不要直接换键重试 —— 先查已知 session_no，或复用原键 + 完整请求体重放。",
+          "start / stop / restart / DELETE 也支持 Idempotency-Key。"
         ]
       },
       {
-        "type": "image",
-        "src": "guide/platform-detail-2.png",
-        "alt": "平台管理弹窗 · 下（配额 / 回调密钥）",
-        "marks": [
-          {
-            "text": "平台配额：并发会话 / 桌面 / 无头 / CPU / 内存",
-            "x": 24.17,
-            "y": 59.3,
-            "w": 50.6,
-            "h": 20.1
-          },
-          {
-            "text": "回调密钥：轮换回调密钥 / 删除平台",
-            "x": 24.17,
-            "y": 81.04,
-            "w": 50.6,
-            "h": 13.85
-          }
+        "type": "h",
+        "text": "状态机"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "会话：PENDING → ACTIVE → CLOSED / EXPIRED / FAILED；实例：CREATING / RUNNING / STOPPED / FAILED / EXPIRED / DELETED。",
+          "只有会话 ACTIVE 且目标实例 RUNNING 才算可用，这时才请求 /access；FAILED / EXPIRED / CLOSED 为终态。",
+          "入口 URL 是短时票据（默认 900 秒有效）；到期或重连时重新申请，不要缓存、打印或写入日志。"
         ]
+      },
+      {
+        "type": "h",
+        "text": "回调（可选）"
+      },
+      {
+        "type": "p",
+        "text": "如平台登记了 callback_url，UniCore 在会话就绪等事件发生时 POST 回调：X-UniCore-Signature: t=<Unix 秒>,v1=<HMAC-SHA256 十六进制>、X-Request-Id: <event_id>。用 webhook_secret 对 ASCII(t) + '.' + 原始请求体验签，时间偏差 ≤300 秒，按 (platform, event_id) 去重并尽快返回 204。"
       },
       {
         "type": "note",
-        "text": "公钥与回调密钥是两件事：公钥用于「平台 → UniCore」的 RS256 JWT 验签；回调密钥用于「UniCore → 平台」webhook 的签名。两者都只在创建 / 轮换时展示一次。"
+        "text": "平台凭证（平台 code、kid / 公钥、配额、模板授权、回调地址）由 UniCore 侧后台开通，控制台不再提供「平台接入」页面。接口清单见下一篇《开放 API：接口参考》。"
+      }
+    ]
+  },
+  {
+    "slug": "open-api-reference",
+    "title": "开放 API：接口参考（模板 / 会话 / 入口）",
+    "module": "开放 API",
+    "summary": "业务接口的路径、请求字段、响应示例与错误码：模板列表、可用资源、创建 / 查询 / 启停 / 释放会话、获取入口。",
+    "sort_order": 110,
+    "status": "published",
+    "content": [
+      {
+        "type": "p",
+        "text": "Base URL：https://192.168.22.244:18445/api/v1；以下路径均相对它。所有请求带 Authorization: Bearer <JWT>（见接入篇）。"
+      },
+      {
+        "type": "h",
+        "text": "1. 模板列表 · GET /templates"
+      },
+      {
+        "type": "p",
+        "text": "返回当前平台可用（已发布、已授权且镜像准入通过）的模板；业务侧只保存 template_code。"
+      },
+      {
+        "type": "code",
+        "text": "GET /api/v1/templates\n\n{\n  \"items\": [{\n    \"template_code\": \"ros2-humble-mujoco-vnc\",\n    \"template_id\": \"…uuid…\",\n    \"name\": \"Ubuntu ROS 2 MuJoCo 仿真实训\",\n    \"description\": \"…\",\n    \"runtime_type\": \"docker\",\n    \"version\": \"1.0.0\",\n    \"default_resource\": {\"version\":\"1.0.0\",\"cpu_cores\":4,\"memory_mb\":4096,\"runtime_class\":\"interactive_desktop\",\"allow_reset\":false},\n    \"allow_reset\": false,\n    \"access_kinds\": [\"desktop\"]\n  }],\n  \"total\": 1\n}"
+      },
+      {
+        "type": "h",
+        "text": "2. 可用资源 · GET /resources/availability"
+      },
+      {
+        "type": "p",
+        "text": "可选参数 ?template_code=<code>；返回每个模板当前能否创建，以及平台配额占用。"
+      },
+      {
+        "type": "code",
+        "text": "{\"templates\":[{\"template_code\":\"ros2-humble-mujoco-vnc\",\"can_create\":true,\"reason\":null}],\n \"platform_quota\":{\"sessions_used\":0,\"sessions_max\":10,\"desktops_used\":0,\"desktops_max\":5,\"headless_used\":0,\"headless_max\":5,\"cpu_used\":0,\"cpu_max\":24,\"memory_mb_used\":0,\"memory_mb_max\":24576}}"
+      },
+      {
+        "type": "h",
+        "text": "3. 创建会话 · POST /sessions → 202"
+      },
+      {
+        "type": "p",
+        "text": "请求体字段："
+      },
+      {
+        "type": "steps",
+        "items": [
+          "template_code（必填）：模板列表返回的模板编码。",
+          "session_name（可选）：会话名称，默认 = 模板编码。",
+          "external_user_id（可选）：必须等于 JWT 的 sub；不传默认取 sub。",
+          "ttl_minutes（可选）：5–480，默认 120。",
+          "resource_override（可选）：{\"cpu_cores\": 4, \"memory_mb\": 4096}，覆盖模板默认规格。",
+          "external_ref（可选）：业务透传 JSON（课程 / 实验 / 尝试 ID 等），原样返回。",
+          "支持 Idempotency-Key。"
+        ]
+      },
+      {
+        "type": "code",
+        "text": "POST /api/v1/sessions\nAuthorization: Bearer <JWT>\nIdempotency-Key: <attempt-key>\n\n{\"template_code\":\"ros2-humble-mujoco-vnc\",\"session_name\":\"机械臂实训\",\"ttl_minutes\":90,\"external_ref\":{\"course_id\":\"robotics\",\"lesson_id\":\"lab-01\"}}\n\n202 Accepted\n{\"session_no\":\"S20261222-0001\",\"instance_no\":\"uc-i-0018\",\"status\":\"PENDING\"}"
+      },
+      {
+        "type": "h",
+        "text": "4. 查询会话 · GET /sessions/{session_no}"
+      },
+      {
+        "type": "code",
+        "text": "{\"session_no\":\"S20261222-0001\",\"status\":\"ACTIVE\",\"session_name\":\"机械臂实训\",\"external_user_id\":\"student-01\",\"external_ref\":{},\"template_code\":\"ros2-humble-mujoco-vnc\",\"ttl_minutes\":90,\"created_at\":\"…\",\"expires_at\":\"…\",\"instances\":[{\"instance_no\":\"uc-i-0018\",\"name\":\"…\",\"status\":\"RUNNING\",\"runtime_type\":\"docker\",\"cpu_cores\":4,\"memory_mb\":4096,\"created_at\":\"…\",\"started_at\":\"…\"}]}"
+      },
+      {
+        "type": "h",
+        "text": "5. 启停 / 重启 / 释放"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "POST /sessions/{no}/start → 200 会话对象（已停止的会话再次启动）。",
+          "POST /sessions/{no}/stop → 200 会话对象（保留容器与工作区）。",
+          "POST /sessions/{no}/restart → 200 会话对象（需要实例正在运行）。",
+          "DELETE /sessions/{no}?retain_workspace=true → 202 {\"session_no\":\"…\",\"status\":\"CLOSED\"}（默认保留工作区）。",
+          "写操作都建议带 Idempotency-Key；会话已结束（CLOSED / EXPIRED / FAILED）时 start / stop / restart 返回 409。"
+        ]
+      },
+      {
+        "type": "h",
+        "text": "6. 获取入口 · GET /sessions/{session_no}/access"
+      },
+      {
+        "type": "p",
+        "text": "会话 ACTIVE 且实例 RUNNING 时调用，返回浏览器入口（已带短期票据）。"
+      },
+      {
+        "type": "code",
+        "text": "{\"session_no\":\"S20261222-0001\",\"entries\":[{\"instance_no\":\"uc-i-0018\",\"kind\":\"desktop\",\"url\":\"https://192.168.22.244:18444/runtime/…\",\"ticket_expires_at\":\"2026-12-22T04:15:00Z\",\"readonly\":false}]}"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "entries: [] 表示该环境没有浏览器入口（access_mode=none）。",
+          "kind=desktop 打开 KasmVNC 桌面；kind=web 打开网页 IDE。URL 原样使用，不要拼接令牌或替换端口。",
+          "URL 是短时持有者凭证（默认 900 秒）：按 ticket_expires_at 重新申请；用 iframe（referrerpolicy=no-referrer）或新标签打开，避免写入日志 / 埋点。"
+        ]
+      },
+      {
+        "type": "h",
+        "text": "7. 错误码"
+      },
+      {
+        "type": "steps",
+        "items": [
+          "401 UC-4010 缺少平台凭证 / 凭证格式错误；UC-4011 未知平台；UC-4012 未登记验签公钥；UC-4013 验签失败。",
+          "403 UC-4030 平台已禁用 / 模板未授权 / 镜像不可用；UC-4031 external_user_id 与 sub 不一致。",
+          "404 UC-4040 会话或模板不存在（或不属于本平台）。",
+          "409 UC-4090 状态冲突（会话未就绪 / 已结束 / 重启需运行中实例）。",
+          "422 UC-4220 参数不合法；429 UC-4290 配额不足（detail 带 reason / used / limit）。",
+          "503 UC-5030 开放 API 已关闭；502 UC-5020 运行节点暂不可用。"
+        ]
+      },
+      {
+        "type": "h",
+        "text": "8. 回调事件（webhook）"
+      },
+      {
+        "type": "p",
+        "text": "平台登记 callback_url 后，UniCore 推送事件（如 session.ready）。示例："
+      },
+      {
+        "type": "code",
+        "text": "POST <callback_url>\nX-Request-Id: evt_example\nX-UniCore-Signature: t=1734825600,v1=<hex hmac-sha256>\n\n{\"event_id\":\"evt_example\",\"event\":\"session.ready\",\"session_no\":\"S20261222-0001\",\"occurred_at\":\"2026-12-22T04:00:00+00:00\",\"payload\":{\"status\":\"RUNNING\",\"instance_no\":\"uc-i-0018\"}}"
+      },
+      {
+        "type": "p",
+        "text": "验签：v1 = HMAC-SHA256(webhook_secret, ASCII(t) + '.' + raw_body)；时间偏差 ≤300 秒；先落库 (platform_code, event_id) 去重再返回 204。"
+      },
+      {
+        "type": "note",
+        "text": "完整契约（OpenAPI 3.1）：/openapi/unicore-openapi.yaml；业务端最小示例：examples/unicore_client.py（JWT 签发 / HTTP 客户端 / 回调验签）。"
       }
     ]
   },
   {
     "slug": "nodes-events",
     "title": "节点与审计：节点状态与操作追溯",
-    "module": "平台",
+    "module": "运维",
     "summary": "单机模式下无需注册节点；审计页记录所有生命周期事件，可按关键词检索。",
-    "sort_order": 110,
+    "sort_order": 120,
     "status": "published",
     "content": [
       {

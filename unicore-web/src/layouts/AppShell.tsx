@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  ApiOutlined,
   AppstoreOutlined,
   BookOutlined,
   BuildOutlined,
@@ -46,7 +45,6 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
   {
     group: '平台',
     items: [
-      { to: '/platforms', label: '平台接入', icon: <ApiOutlined /> },
       { to: '/nodes', label: '节点', icon: <ClusterOutlined /> },
       { to: '/events', label: '审计', icon: <FieldTimeOutlined /> },
     ],
@@ -65,7 +63,6 @@ const CRUMB: Record<string, string> = {
   '/image-builds': '镜像构建',
   '/registries': '镜像仓库',
   '/profiles': '资源规格',
-  '/platforms': '平台接入',
   '/nodes': '节点',
   '/events': '审计',
   '/docs': '使用手册',

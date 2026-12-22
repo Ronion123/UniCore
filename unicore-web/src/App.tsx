@@ -7,7 +7,6 @@ import TemplatesPage from './pages/TemplatesPage';
 import ImagesPage from './pages/ImagesPage';
 import RegistriesPage from './pages/RegistriesPage';
 import ProfilesPage from './pages/ProfilesPage';
-import PlatformsPage from './pages/PlatformsPage';
 import NodesPage from './pages/NodesPage';
 import EventsPage from './pages/EventsPage';
 import DocsPage from './pages/DocsPage';
@@ -26,7 +25,6 @@ export default function App() {
         <Route path="/image-builds" element={<ImageBuildsPage />} />
         <Route path="/registries" element={<RegistriesPage />} />
         <Route path="/profiles" element={<ProfilesPage />} />
-        <Route path="/platforms" element={<PlatformsPage />} />
         <Route path="/nodes" element={<NodesPage />} />
         <Route path="/events" element={<EventsPage />} />
         <Route path="/docs" element={<DocsPage />} />

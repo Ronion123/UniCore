@@ -361,7 +361,7 @@ export interface GuideDocMark {
 }
 
 export type GuideDocBlock =
-  | { type: 'p' | 'h' | 'note'; text: string }
+  | { type: 'p' | 'h' | 'note' | 'code'; text: string }
   | { type: 'steps'; items: string[] }
   | { type: 'image'; src: string; alt?: string; marks?: GuideDocMark[] };
 

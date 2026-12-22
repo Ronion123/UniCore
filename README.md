@@ -25,12 +25,12 @@
 |---|---|
 | 需求与分阶段基线 | **v1.5** |
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
-| 代码 | **批 1–3 + 控制台 + 模板/平台/镜像/规格/草稿版本编辑 + 资源视图/磁盘隔离 + 私有 Harbor 接入**：`app/` 39 文件 ~9,500 行；测试 **131 通过**；前端 `unicore-web/` 30 文件 ~8,500 行 |
-| 模板 / 平台接入 / 回调 | 已完成（模板层、RS256 开放 API、平台配额、幂等、webhook） |
-| 实时控制台 | **已完成（unicore-web）**：总览/实例/实例详情（概览·入口·文件·日志）/模板/镜像/镜像仓库/资源规格/平台接入/节点/审计/使用手册；新建会话、启停/释放、入口票据、文件管理、镜像预热、Harbor 浏览导入、镜像构建推 Harbor、平台公钥/配额/回调密钥；模板/镜像列表操作统一收进「操作」列（版本管理弹窗）；旧 `prototype/console-live.html` 已删除（[016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)） |
+| 代码 | **批 1–3 + 控制台 + 模板/平台/镜像/规格/草稿版本编辑 + 资源视图/磁盘隔离 + 私有 Harbor 接入 + 镜像构建 + 开放 API 文档**：`app/` 39 文件 ~9,500 行；测试 **132 通过**；前端 `unicore-web/` 29 文件 ~7,800 行 |
+| 模板 / 开放 API / 回调 | 后端能力保留（模板层、RS256 开放 API、平台配额、幂等、webhook）；控制台不再展示平台接入，改为内置「开放 API」接口文档 |
+| 实时控制台 | **已完成（unicore-web）**：总览/实例/实例详情（概览·入口·文件·日志）/模板/镜像/镜像构建/镜像仓库/资源规格/节点/审计/使用手册；新建会话、启停/释放、入口票据、文件管理、镜像预热、Harbor 浏览导入、Dockerfile 构建推 Harbor；模板/镜像列表操作统一收进「操作」列（版本管理弹窗）；旧 `prototype/console-live.html` 已删除（[016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)） |
 | 镜像构建 | **2026-12-22 已上线**：`镜像构建`页（`#/image-builds`）+ builder worker —— 选已发布 Harbor 基础镜像 + 写 Dockerfile 指令（默认离线，可勾选联网）→ 平台 `docker build` → publisher robot 推送 Harbor → 自动生成镜像版本草稿（`source=registry`，与 Harbor 导入同构）；构建日志 / 取消 / 再次构建；`image_build` 表（迁移 008）+ `/image-builds` API；Harbor 自带控制台新标签入口（[017](<./docs/runbooks/017-镜像构建与上传Harbor.md>)） |
 | 管理端登录 | **暂缓**（按产品要求）；控制台**打开即进**（18443 网关的 Basic 认证已移除）；管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；lab 网关实现同源注入） |
-| 使用手册（Docs） | **平台内置 SOP 手册**：侧栏「帮助 → 使用手册」（`#/docs`）12 篇（快速开始/总览/新建会话/实例/模板/镜像/镜像构建/镜像仓库/资源规格/平台接入/节点与审计）；21 张真实界面截图 + 红框编号标注 + 图例；`#/docs/manage` 可新建/编辑/删除/排序（块编辑器：段落/小标题/步骤/提示/截图+标注）；数据表 `guide_doc`（迁移 007）+ `guide-docs` API。见 [016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>) |
+| 使用手册（Docs） | **平台内置 SOP 手册**：侧栏「帮助 → 使用手册」（`#/docs`）13 篇（快速开始/总览/新建会话/实例/模板/镜像/镜像构建/镜像仓库/资源规格/**开放 API ×2**/节点与审计）；18 张真实界面截图 + 红框编号标注 + 图例；开放 API 篇用代码/JSON 示例；`#/docs/manage` 可新建/编辑/删除/排序（块编辑器：段落/小标题/步骤/提示/截图+标注）；数据表 `guide_doc`（迁移 007）+ `guide-docs` API。见 [016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>) |
 | 前端规范 | 对齐 teachos `main` 设计体系：`--uc-*` tokens 同值映射 `teaching-tokens.css`、AntD 主题同源、系统字体栈；见 [unicore-web/README.md](<./unicore-web/README.md>) |
 | 联调部署 | **单节点已上线（2026-12-18）**：`192.168.22.244`（Docker 29.1.3 + 控制面 + PG + Node Agent + 控制台 + KasmVNC 桌面，`RUNTIME_MULTI_NODE=false`）；详见 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>) |
 | 容器隔离增强 | **2026-12-21 已上线**：① 资源视图 — lxcfs 虚拟 `/proc` + cpuset 让容器内 `free -h`/`nproc` 显示自身限额（[008](<./docs/runbooks/008-容器资源视图隔离-lxcfs与cpuset.md>)）；② 工作区硬配额 — 每实例 ext4 loop 卷（`workspace.quota_gb`，默认 20G），`df -h /workspace` 显示固定容量、写满 ENOSPC（[009](<./docs/runbooks/009-工作区磁盘配额-loop卷.md>)） |
@@ -153,8 +153,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 健康检查：`GET /healthz`。接口文档：`/docs`（管理端 `/api/admin/v1/runtime/*`，业务平台 `/api/v1/*`，节点 `/api/v1/runtime/nodes/*`）。
 
 已具备：Node Agent 与会话生命周期（建会话 → 调度派发 → 容器 → 桌面票据 → 日志 → 启停/释放）、
-模板层（code + 发布版本 + 授权）、平台接入（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）、
-控制台（`unicore-web/`，**打开即进**；模板 / 平台 / 镜像 / 镜像仓库 / 资源规格管理表单已内置）。
+模板层（code + 发布版本 + 授权）、开放 API（RS256 验签、平台配额、幂等键）、回调（outbox + 签名 + 重试）、
+控制台（`unicore-web/`，**打开即进**；模板 / 镜像 / 镜像构建 / 镜像仓库 / 资源规格管理表单已内置；开放 API 接口文档内置在「使用手册」）。
 
 控制台本地打开方式见 [docs/runbooks/003-本地启动演示栈.md](<./docs/runbooks/003-本地启动演示栈.md>)。
 

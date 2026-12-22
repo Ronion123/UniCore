@@ -26,7 +26,7 @@ router = APIRouter(
 )
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,79}$")
-ALLOWED_BLOCKS = ("p", "h", "steps", "note", "image")
+ALLOWED_BLOCKS = ("p", "h", "steps", "note", "code", "image")
 MAX_BLOCKS = 80
 MAX_MARKS = 30
 
@@ -66,6 +66,11 @@ def normalize_blocks(content: object) -> list[dict]:
             if not text:
                 raise HTTPException(422, f"content[{i}] 缺少 text")
             out.append({"type": typ, "text": text[:4000]})
+        elif typ == "code":
+            text = str(raw.get("text") or "").strip("\n")
+            if not text.strip():
+                raise HTTPException(422, f"content[{i}] 缺少 text")
+            out.append({"type": "code", "text": text[:8000]})
         elif typ == "steps":
             items = raw.get("items") or []
             if not isinstance(items, list):
