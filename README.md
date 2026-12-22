@@ -87,6 +87,7 @@
 | [docs/design/0014 资源规格管理表单](<./docs/design/0014-资源规格管理表单.md>) | 规格新建/编辑/删除/设为默认；新建会话可选规格；E2E 扩到 50 项 |
 | [docs/design/0015 草稿镜像版本编辑](<./docs/design/0015-草稿镜像版本编辑.md>) | 草稿版本内容编辑（版本号锁定）；发布后不可编辑；E2E 扩到 53 项 |
 | [docs/design/0016 容器资源中心总体架构](<./docs/design/0016-容器资源中心总体架构.md>) | **总体架构文字版**：分层、组件、数据模型、Harbor 入库、启动链路、访问/文件、多节点容量、现状差距 |
+| [docs/design/0018 镜像工坊 · 可视化镜像定制方案](<./docs/design/0018-镜像工坊-可视化镜像定制方案.md>) | 把 Dockerfile 收进平台：基础镜像 × 组件库 × 勾选 → 配方 → 构建；Windows 的现实与 VM 路线；预置 / 预热 |
 | [docs/contracts/unicore-openapi.yaml](<./docs/contracts/unicore-openapi.yaml>) | 业务平台开放 API 契约（批 3 使用） |
 
 ### 背景材料
