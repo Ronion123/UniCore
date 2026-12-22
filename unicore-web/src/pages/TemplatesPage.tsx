@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { App as AntdApp, Checkbox, Form, Input, InputNumber, Modal, Select } from 'antd';
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { ImageOut, PlatformOut, TemplateOut, TemplateRelease } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
 import { Chip, Empty, LoadingBlock, PageHead } from '../components/ui';
-import { ACCESS_LABEL, RELEASE_STATUS, RUNTIME_CLASS, fmtMem, shortRef } from '../utils/format';
+import { ACCESS_LABEL, RELEASE_STATUS, fmtMem, fmtTimeShort, shortRef } from '../utils/format';
+import type { Tone } from '../utils/format';
 
 interface ReleaseForm {
   version: string;
@@ -30,6 +31,24 @@ function releaseStatusChip(status: string) {
   return <Chip tone={tone}>{label}</Chip>;
 }
 
+const TEMPLATE_STATUS: Record<string, [string, Tone]> = {
+  published: ['已发布', 'ok'],
+  draft: ['草稿', ''],
+  disabled: ['已停用', 'warn'],
+};
+
+function templateStatusChip(status: string) {
+  const [label, tone] = TEMPLATE_STATUS[status] || [status, ''];
+  return <Chip tone={tone}>{label}</Chip>;
+}
+
+const TEMPLATE_FILTERS: Array<{ key: 'all' | 'published' | 'draft' | 'disabled'; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'published', label: '已发布' },
+  { key: 'draft', label: '草稿' },
+  { key: 'disabled', label: '已停用' },
+];
+
 export default function TemplatesPage() {
   const { message, modal } = AntdApp.useApp();
   const state = useAsync<{ templates: TemplateOut[]; platforms: PlatformOut[]; images: ImageOut[] }>(
@@ -43,9 +62,12 @@ export default function TemplatesPage() {
     },
     [],
   );
-  const [tplModalOpen, setTplModalOpen] = useState(false);
+  const [tplModal, setTplModal] = useState<{ template: TemplateOut | null } | null>(null);
   const [releaseFor, setReleaseFor] = useState<TemplateOut | null>(null);
   const [authFor, setAuthFor] = useState<TemplateOut | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft' | 'disabled'>('all');
 
   const templates = state.data?.templates || [];
   const platforms = state.data?.platforms || [];
@@ -55,6 +77,29 @@ export default function TemplatesPage() {
     for (const p of platforms) map[p.id] = p.code;
     return map;
   }, [platforms]);
+
+  const counts = useMemo(() => {
+    const c = { all: templates.length, published: 0, draft: 0, disabled: 0 };
+    for (const t of templates) {
+      if (t.status === 'published') c.published += 1;
+      else if (t.status === 'draft') c.draft += 1;
+      else c.disabled += 1;
+    }
+    return c;
+  }, [templates]);
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return templates.filter((t) => {
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (!kw) return true;
+      return `${t.name} ${t.code} ${t.description || ''}`.toLowerCase().includes(kw);
+    });
+  }, [templates, keyword, statusFilter]);
+
+  function toggle(id: string) {
+    setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
 
   function publishRelease(r: TemplateRelease) {
     api
@@ -67,13 +112,21 @@ export default function TemplatesPage() {
   }
 
   function disableRelease(r: TemplateRelease) {
-    api
-      .post(`/releases/${encodeURIComponent(r.id)}/disable`)
-      .then(() => {
-        message.success(`已停用 ${r.version}`);
-        state.reload();
-      })
-      .catch((e: Error) => message.error(e.message || '停用失败'));
+    modal.confirm({
+      title: '停用模板版本',
+      content: `停用 v${r.version}？停用后不可再发布（需新建版本）；已运行的实例不受影响。`,
+      okText: '停用',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await api.post(`/releases/${encodeURIComponent(r.id)}/disable`);
+          message.success(`已停用 ${r.version}`);
+          state.reload();
+        } catch (e) {
+          message.error((e as Error).message || '停用失败');
+        }
+      },
+    });
   }
 
   function deleteTemplate(t: TemplateOut) {
@@ -98,13 +151,13 @@ export default function TemplatesPage() {
     <>
       <PageHead
         title="模板"
-        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后可由平台授权使用。"
+        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后可由平台授权使用。点「N 个版本」展开明细，发布 / 停用版本。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
               <ReloadOutlined /> 刷新
             </button>
-            <button className="btn btn--primary" type="button" onClick={() => setTplModalOpen(true)}>
+            <button className="btn btn--primary" type="button" onClick={() => setTplModal({ template: null })}>
               <PlusOutlined /> 新建模板
             </button>
           </>
@@ -120,7 +173,7 @@ export default function TemplatesPage() {
             title="还没有模板"
             hint="新建模板 → 新建版本（选镜像版本、规格与入口）→ 发布 → 授权平台。"
             action={
-              <button className="btn btn--primary" type="button" onClick={() => setTplModalOpen(true)}>
+              <button className="btn btn--primary" type="button" onClick={() => setTplModal({ template: null })}>
                 新建模板
               </button>
             }
@@ -128,106 +181,237 @@ export default function TemplatesPage() {
         </div>
       ) : null}
 
-      {templates.map((t) => {
-        const auths = (t.authorized_platform_ids || []).map((pid) => platformCode[pid] || pid);
-        return (
-          <div className="panel" key={t.id}>
-            <div className="tpl-hd">
-              <h2>{t.name}</h2>
-              <span className="code">{t.code}</span>
-              <Chip tone={t.status === 'published' ? 'ok' : ''}>
-                {t.status === 'published' ? '已发布' : t.status === 'draft' ? '草稿' : '已停用'}
-              </Chip>
-              <span className="actions">
-                <button className="btn btn--sm" type="button" onClick={() => setReleaseFor(t)}>
-                  新建版本
+      {templates.length ? (
+        <>
+          <div className="toolbar">
+            <input
+              className="input"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder="搜索模板名称 / code / 描述…"
+              aria-label="搜索模板"
+              style={{ width: 280, maxWidth: '100%' }}
+            />
+            <div className="seg" role="group" aria-label="按状态筛选模板">
+              {TEMPLATE_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  className={statusFilter === f.key ? 'is-on' : ''}
+                  aria-pressed={statusFilter === f.key}
+                  onClick={() => setStatusFilter(f.key)}
+                >
+                  {f.label}
+                  <span className="seg__n">{counts[f.key]}</span>
                 </button>
-                <button className="btn btn--sm" type="button" onClick={() => setAuthFor(t)}>
-                  授权平台
-                </button>
-                <button className="btn btn--sm btn--danger" type="button" onClick={() => deleteTemplate(t)}>
-                  删除
-                </button>
-              </span>
+              ))}
             </div>
-            <p className="tpl-desc">
-              {t.description || '（无描述）'}
-              <span style={{ marginLeft: 12 }}>
-                授权平台：
-                {auths.length ? (
-                  auths.map((code) => (
-                    <span key={code} className="chip" style={{ marginRight: 4 }}>
-                      {code}
-                    </span>
-                  ))
-                ) : (
-                  <span className="muted">未授权</span>
-                )}
-              </span>
-            </p>
+            <span className="count">共 {filtered.length} 个模板</span>
+          </div>
 
-            {t.releases.length === 0 ? (
-              <div className="panel__bd" style={{ paddingTop: 0 }}>
-                <Empty title="还没有发布版本" hint="点「新建版本」选择镜像版本、规格与入口。" />
-              </div>
-            ) : (
+          <div className="panel">
+            {filtered.length ? (
               <div className="table-wrap">
-                <table className="table">
+                <table className="table list-table">
                   <thead>
                     <tr>
-                      <th>版本</th>
+                      <th>模板</th>
                       <th>状态</th>
-                      <th>镜像</th>
-                      <th>规格 · 入口</th>
-                      <th />
+                      <th>版本</th>
+                      <th className="col-opt">镜像</th>
+                      <th>授权平台</th>
+                      <th className="th-act">操作</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {t.releases.map((r) => (
-                      <tr key={r.id}>
-                        <td className="mono">v{r.version}</td>
-                        <td>{releaseStatusChip(r.status)}</td>
-                        <td>
-                          <span className="mono" title={r.image_ref}>
-                            {shortRef(r.image_ref, 58)}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="mono">
-                            {r.cpu}C / {fmtMem(r.memory_mb)} · {ACCESS_LABEL[r.access_mode || 'vnc'] || r.access_mode}
-                            {r.access_port ? ` · :${r.access_port}` : ''}
-                          </span>
-                        </td>
-                        <td className="act">
-                          {r.status === 'draft' ? (
-                            <button className="btn btn--sm" type="button" onClick={() => publishRelease(r)}>
-                              发布
-                            </button>
+                    {filtered.map((t) => {
+                      const open = !!expanded[t.id];
+                      const latest = t.latest_release || t.releases[0] || null;
+                      const auths = (t.authorized_platform_ids || []).map((pid) => platformCode[pid] || pid);
+                      return (
+                        <Fragment key={t.id}>
+                          <tr className={open ? 'is-open' : ''}>
+                            <td>
+                              <div className="name">
+                                <b>{t.name}</b>
+                                <small title={t.description || t.code}>
+                                  <span className="mono">{t.code}</span>
+                                  {t.description ? ` · ${t.description}` : ''}
+                                </small>
+                              </div>
+                            </td>
+                            <td>{templateStatusChip(t.status)}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className={`expander${open ? ' is-open' : ''}`}
+                                aria-expanded={open}
+                                aria-label={`${open ? '收起' : '展开'} ${t.name} 的版本`}
+                                onClick={() => toggle(t.id)}
+                              >
+                                <CaretRightOutlined />
+                                <span>{t.releases.length} 个版本</span>
+                              </button>
+                              {latest ? (
+                                <div className="cell-sub">
+                                  <span className="mono">v{latest.version}</span>
+                                  {releaseStatusChip(latest.status)}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="col-opt">
+                              {latest ? (
+                                <span className="mono cell-ref" title={latest.image_ref}>
+                                  {shortRef(latest.image_ref, 34)}
+                                </span>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                            <td>
+                              {auths.length ? (
+                                <span className="chips-inline">
+                                  {auths.map((code) => (
+                                    <Chip key={code}>{code}</Chip>
+                                  ))}
+                                </span>
+                              ) : (
+                                <span className="muted">未授权</span>
+                              )}
+                            </td>
+                            <td className="act">
+                              <span className="act-links">
+                                <button
+                                  className="act-link"
+                                  type="button"
+                                  onClick={() => setTplModal({ template: t })}
+                                >
+                                  编辑
+                                </button>
+                                <button className="act-link" type="button" onClick={() => setReleaseFor(t)}>
+                                  新建版本
+                                </button>
+                                <button className="act-link" type="button" onClick={() => setAuthFor(t)}>
+                                  授权平台
+                                </button>
+                                <button
+                                  className="act-link act-link--danger"
+                                  type="button"
+                                  onClick={() => deleteTemplate(t)}
+                                >
+                                  删除
+                                </button>
+                              </span>
+                            </td>
+                          </tr>
+                          {open ? (
+                            <tr className="expand-row">
+                              <td colSpan={6}>
+                                <div className="expand-box">
+                                  <div className="expand-head">
+                                    <span>发布版本 · {t.releases.length} 个</span>
+                                    <button
+                                      className="btn btn--sm"
+                                      type="button"
+                                      onClick={() => setReleaseFor(t)}
+                                    >
+                                      <PlusOutlined /> 新建版本
+                                    </button>
+                                  </div>
+                                  {t.releases.length === 0 ? (
+                                    <div className="expand-empty">
+                                      还没有发布版本，点「新建版本」选择镜像版本、规格与入口。
+                                    </div>
+                                  ) : (
+                                    <div className="table-wrap">
+                                      <table className="table table--sub">
+                                        <thead>
+                                          <tr>
+                                            <th>版本</th>
+                                            <th>状态</th>
+                                            <th>镜像</th>
+                                            <th>规格 · 入口</th>
+                                            <th>创建时间</th>
+                                            <th className="th-act">操作</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {t.releases.map((r) => (
+                                            <tr key={r.id}>
+                                              <td className="mono">v{r.version}</td>
+                                              <td>{releaseStatusChip(r.status)}</td>
+                                              <td>
+                                                <span className="mono cell-ref" title={r.image_ref}>
+                                                  {shortRef(r.image_ref, 56)}
+                                                </span>
+                                              </td>
+                                              <td>
+                                                <span className="mono">
+                                                  {r.cpu}C / {fmtMem(r.memory_mb)} ·{' '}
+                                                  {ACCESS_LABEL[r.access_mode || 'vnc'] || r.access_mode}
+                                                  {r.access_port ? ` · :${r.access_port}` : ''}
+                                                </span>
+                                              </td>
+                                              <td className="mono">{fmtTimeShort(r.created_at)}</td>
+                                              <td className="act">
+                                                <span className="act-links">
+                                                  {r.status === 'draft' ? (
+                                                    <button
+                                                      className="act-link"
+                                                      type="button"
+                                                      onClick={() => publishRelease(r)}
+                                                    >
+                                                      发布
+                                                    </button>
+                                                  ) : null}
+                                                  {r.status === 'published' ? (
+                                                    <button
+                                                      className="act-link act-link--danger"
+                                                      type="button"
+                                                      onClick={() => disableRelease(r)}
+                                                    >
+                                                      停用
+                                                    </button>
+                                                  ) : null}
+                                                  {r.status === 'disabled' ? (
+                                                    <span className="muted">—</span>
+                                                  ) : null}
+                                                </span>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
                           ) : null}
-                          {r.status === 'published' ? (
-                            <button className="btn btn--sm" type="button" onClick={() => disableRelease(r)}>
-                              停用
-                            </button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
+                        </Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+            ) : (
+              <Empty title="没有匹配的模板" hint="换个关键词，或把状态筛选切回「全部」。" />
             )}
           </div>
-        );
-      })}
+        </>
+      ) : null}
 
-      <TemplateCreateModal
-        open={tplModalOpen}
-        onClose={() => setTplModalOpen(false)}
-        onDone={() => {
-          setTplModalOpen(false);
-          state.reload();
-        }}
-      />
+      {tplModal ? (
+        <TemplateFormModal
+          open
+          template={tplModal.template}
+          onClose={() => setTplModal(null)}
+          onDone={() => {
+            setTplModal(null);
+            state.reload();
+          }}
+        />
+      ) : null}
 
       {releaseFor ? (
         <ReleaseCreateModal
@@ -260,44 +444,71 @@ export default function TemplatesPage() {
 /* 新建模板                                                            */
 /* ------------------------------------------------------------------ */
 
-function TemplateCreateModal({
+function TemplateFormModal({
   open,
+  template,
   onClose,
   onDone,
 }: {
   open: boolean;
+  template: TemplateOut | null;
   onClose: () => void;
   onDone: () => void;
 }) {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm<{ code: string; name: string; description?: string }>();
   const [busy, setBusy] = useState(false);
+  const editing = !!template;
 
   useEffect(() => {
-    if (open) form.resetFields();
-  }, [open, form]);
+    if (!open) return;
+    form.resetFields();
+    if (template) {
+      form.setFieldsValue({ code: template.code, name: template.name, description: template.description || '' });
+    }
+  }, [open, template, form]);
 
   async function submit() {
     try {
       const v = await form.validateFields();
       setBusy(true);
-      await api.post('/templates', {
-        code: v.code.trim().toLowerCase(),
-        name: v.name.trim(),
-        description: v.description?.trim() || null,
-      });
-      message.success('已创建模板 ' + v.code);
+      if (template) {
+        await api.patch(`/templates/${encodeURIComponent(template.id)}`, {
+          name: v.name.trim(),
+          description: v.description?.trim() || null,
+        });
+        message.success('已保存模板 ' + template.code);
+      } else {
+        await api.post('/templates', {
+          code: v.code.trim().toLowerCase(),
+          name: v.name.trim(),
+          description: v.description?.trim() || null,
+        });
+        message.success('已创建模板 ' + v.code);
+      }
       onDone();
     } catch (e) {
       if ((e as { errorFields?: unknown }).errorFields) return;
-      message.error((e as Error).message || '创建失败');
+      message.error((e as Error).message || '保存失败');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open={open} title="新建模板" onCancel={onClose} footer={null} destroyOnClose width={520}>
+    <Modal
+      open={open}
+      title={template ? `编辑模板 · ${template.code}` : '新建模板'}
+      onCancel={onClose}
+      footer={null}
+      destroyOnClose
+      width={520}
+    >
+      {editing ? (
+        <p className="hint" style={{ marginTop: 0 }}>
+          模板 code 创建后不可修改；版本内容需「新建版本」并发布后生效。
+        </p>
+      ) : null}
       <Form form={form} layout="vertical" onFinish={submit}>
         <Form.Item
           label="模板 code"
@@ -307,7 +518,7 @@ function TemplateCreateModal({
             { pattern: /^[a-z0-9][a-z0-9-]{1,79}$/, message: '只允许小写字母/数字/连字符，2~80 位' },
           ]}
         >
-          <Input placeholder="例如 code-server" maxLength={80} />
+          <Input placeholder="例如 code-server" maxLength={80} disabled={editing} />
         </Form.Item>
         <Form.Item label="模板名称" name="name" rules={[{ required: true, message: '请填写模板名称' }]}>
           <Input placeholder="例如 code-server Web IDE" maxLength={120} />
@@ -320,7 +531,7 @@ function TemplateCreateModal({
             取消
           </button>
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? '创建中…' : '创建模板'}
+            {busy ? '保存中…' : editing ? '保存' : '创建模板'}
           </button>
         </div>
       </Form>

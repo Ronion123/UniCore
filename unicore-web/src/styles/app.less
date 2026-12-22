@@ -678,6 +678,270 @@ a {
   max-width: 280px;
 }
 
+/* ================= 列表页：行操作 / 展开（对齐 teachos 管理列表） ================= */
+.table th.th-act,
+.table td.act {
+  text-align: right;
+}
+
+/* 操作列固定在右侧：窄屏（如 1024）横向滚动时仍能点到 编辑 / 删除 */
+.list-table th.th-act,
+.list-table td.act {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+}
+
+.list-table th.th-act {
+  background: var(--uc-bg-subtle);
+}
+
+.list-table td.act {
+  background: #fff;
+  box-shadow: -10px 0 10px -10px rgba(15, 23, 42, 0.14);
+}
+
+.list-table tbody tr:hover td.act {
+  background: #fafbff;
+}
+
+.list-table tbody tr.is-open td.act {
+  background: var(--uc-bg-subtle);
+}
+
+.act-links {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  white-space: nowrap;
+}
+
+.act-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--uc-color-primary);
+  cursor: pointer;
+  transition: color var(--uc-transition-fast);
+}
+
+.act-link:hover {
+  color: var(--uc-color-primary-600);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.act-link:focus-visible {
+  outline: 2px solid var(--uc-color-primary-200);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.act-link--danger {
+  color: var(--uc-color-error);
+}
+
+.act-link--danger:hover {
+  color: var(--uc-color-error-ink);
+}
+
+.act-link:disabled {
+  color: var(--uc-text-disabled);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.expander {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 2px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--uc-text-primary);
+  cursor: pointer;
+  transition: background var(--uc-transition-fast), color var(--uc-transition-fast);
+}
+
+.expander .anticon {
+  font-size: 10px;
+  color: var(--uc-text-muted);
+  transition: transform 0.15s ease;
+}
+
+.expander:hover {
+  background: var(--uc-bg-hover);
+}
+
+.expander:hover .anticon {
+  color: var(--uc-color-primary);
+}
+
+.expander.is-open .anticon {
+  transform: rotate(90deg);
+}
+
+.cell-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--uc-text-muted);
+  white-space: nowrap;
+}
+
+.cell-sub .mono {
+  margin-right: 4px;
+  color: var(--uc-text-secondary);
+}
+
+.cell-ref {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.kv-line {
+  font-size: 12.5px;
+  color: var(--uc-text-secondary);
+  white-space: nowrap;
+}
+
+.kv-line + .kv-line {
+  margin-top: 3px;
+}
+
+.kv-line em {
+  margin-right: 6px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--uc-text-muted);
+}
+
+.chips-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.table tbody tr.is-open,
+.table tbody tr.is-open:hover {
+  background: var(--uc-bg-subtle);
+}
+
+.table tbody tr.expand-row > td {
+  padding: 0 14px 14px;
+  border-bottom: 1px solid var(--uc-border-default);
+  background: var(--uc-bg-subtle);
+}
+
+.table tbody tr.expand-row:hover {
+  background: transparent;
+}
+
+.expand-box {
+  border: 1px solid var(--uc-border-default);
+  border-radius: var(--uc-radius-md);
+  background: #fff;
+  overflow: hidden;
+}
+
+.expand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px 8px 16px;
+  font-size: 12px;
+  color: var(--uc-text-muted);
+}
+
+.expand-empty {
+  padding: 4px 16px 16px;
+  font-size: 12.5px;
+  color: var(--uc-text-muted);
+}
+
+.table--sub {
+  font-size: 13px;
+}
+
+.table--sub th {
+  padding: 8px 12px;
+}
+
+.table--sub td {
+  padding: 9px 12px;
+}
+
+.table--sub th:first-child,
+.table--sub td:first-child {
+  padding-left: 16px;
+}
+
+.table--sub th:last-child,
+.table--sub td:last-child {
+  padding-right: 16px;
+}
+
+.seg__n {
+  margin-left: 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uc-text-muted);
+}
+
+.seg button.is-on .seg__n {
+  color: var(--uc-text-secondary);
+}
+
+/* 1024 等窄桌面：隐藏次要细节列 + 紧凑排版（主信息 + 操作仍完整可见） */
+@media (max-width: 1180px) {
+  .list-table .col-opt {
+    display: none;
+  }
+
+  .list-table th,
+  .list-table td {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .list-table th:first-child,
+  .list-table td:first-child {
+    padding-left: 14px;
+  }
+
+  .list-table th:last-child,
+  .list-table td:last-child {
+    padding-right: 14px;
+  }
+
+  .list-table .name small {
+    max-width: 180px;
+  }
+
+  .list-table .act-links {
+    gap: 9px;
+  }
+
+  .list-table .act-link {
+    font-size: 12.5px;
+  }
+}
+
 /* ================= 分段筛选 ================= */
 .toolbar {
   display: flex;

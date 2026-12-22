@@ -103,6 +103,36 @@
 | 旧栈控制台 | `http://192.168.22.244:18080/` | 免登录 |
 | 旧 `console-live.html` / `console.html` / `architecture.html` | — | 已删除 |
 
+### 2.5 列表化重构：模板页 / 镜像页（2026-12-22 下午）
+
+**参考**：teachos `main` 的管理平台列表（`teachos-web/src/pages/CourseBasicData/index.tsx`）——卡片标题 + 右上「刷新 / 新增」→ 表格列 → 最右「操作」列（文字链 编辑 / 危险色 删除 + Popconfirm），状态用 Tag，删除有禁用态 + 原因提示。本次按同一套模式重构，替代原来的「大卡片 + 内嵌版本表」布局。
+
+**模板页（`TemplatesPage.tsx`）**
+
+- 主列表：`模板（名称 + code · 描述） | 状态 | 版本 | 镜像 | 授权平台 | 操作`
+- 行操作文字链：**编辑**（新增，PATCH `/templates/{id}` 改 name/description，code 不可改）· **新建版本** · **授权平台** · **删除**
+- 「版本」列：`N 个版本` 展开器 + 最新版本 `vX.Y.Z` 状态；点开展开行内子表：`版本 | 状态 | 镜像 | 规格·入口 | 创建时间 | 操作（发布 / 停用）`，可多行同时展开
+- 工具栏：搜索（名称 / code / 描述）+ 状态分段（全部 / 已发布 / 草稿 / 已停用，带计数）+ 共 N 个
+- 停用（不可再发布）增加 confirm：`停用 vX？停用后不可再发布（需新建版本）；已运行的实例不受影响。`
+
+**镜像页（`ImagesPage.tsx`）**
+
+- 主列表：`镜像（名称 + 描述） | 状态 | 版本 | 基础系统 · 桌面 | 操作`
+- 行操作文字链：**编辑** · **新增版本** · **删除**（仍有已发布版本时禁用并 title 提示「需先停用后才能删除镜像」）
+- 「版本」列展开子表：`版本 | 状态 | 镜像引用 | 摘要 | 大小 | 来源 | 操作（编辑草稿 / 发布 / 预热 / 停用）`
+- 工具栏：搜索（名称 / 描述 / 基础系统 / 桌面）+ 状态分段 + 共 N 个
+- 停用镜像版本增加 confirm：`停用 vX？停用后不能再被新的模板版本选用，且不可再发布。`
+
+**列表细节（对齐管理端表格式）**
+
+- 行操作统一为文字链（`.act-link`：靛蓝，删除红色，禁用灰）；表头/操作列右对齐；展开按钮用 CaretRight 旋转表示开合（`aria-expanded`）
+- 操作列 `position: sticky; right: 0`（等价 antd Table 的 `fixed: 'right'`）——窄屏横向滚动时操作始终可点
+- `≤1180px`：隐藏次要列（模板的「镜像」、镜像的「基础系统·桌面」）+ 收紧 padding/操作间距/描述截断；**1024 下 5 列表格宽 695 = 容器宽 695，无横向滚动**；1440 显示全列
+- 列表用 `.list-table` 局部样式，其它页面表格不受影响
+- 空态：无数据时保留引导 Empty；筛选无结果显示「没有匹配的模板/镜像」
+
+**验证（2026-12-22）**：CDP 交互冒烟通过 — 模板 5 行 / 镜像 4 行；展开 2 个版本子表（发布/停用/编辑/预热按钮齐全）；搜索 `code-server` 命中 1 行；状态「草稿」→ 空态；编辑模板弹窗（code 禁用）；新建版本弹窗；编辑镜像弹窗；停用 confirm 弹窗；0 控制台错误。截图：`06-console-images.png`、`07-templates-expanded.png`、`08-images-expanded.png`，模板主列表见 `03-console-templates.png`。
+
 ## 3. 页面与功能映射（console-live.html → unicore-web）
 
 | 页面 | 主要能力 |
@@ -155,6 +185,10 @@
 - 新控制台模板：`docs/screenshots/unicore-web/03-console-templates.png`
 - 新控制台文件页签：`docs/screenshots/unicore-web/04-console-files.png`
 - lab 网关（18443）镜像仓库：`docs/screenshots/unicore-web/05-lab-registries.png`
+- 模板列表（列表化重构后）：`docs/screenshots/unicore-web/03-console-templates.png`
+- 镜像列表：`docs/screenshots/unicore-web/06-console-images.png`
+- 模板列表 · 展开版本：`docs/screenshots/unicore-web/07-templates-expanded.png`
+- 镜像列表 · 展开版本：`docs/screenshots/unicore-web/08-images-expanded.png`
 
 ## 5. 已知边界
 
