@@ -27,8 +27,9 @@
 | 语言与抽取路线 | **ADR-0002 v3 + ADR-0004**：运行时服务保留 Python，新增独立服务用 Java 17 |
 | 代码 | **批 1–3 + 控制台 + 模板/平台/镜像/规格/草稿版本编辑 + 资源视图/磁盘隔离 + 私有 Harbor 接入**：`app/` 36 文件 ~8,600 行；测试 **123 通过**；前端 `unicore-web/` 26 文件 6,157 行 |
 | 模板 / 平台接入 / 回调 | 已完成（模板层、RS256 开放 API、平台配额、幂等、webhook） |
-| 实时控制台 | **已完成（unicore-web）**：总览/实例/实例详情（概览·入口·文件·日志）/模板/镜像/镜像仓库/资源规格/平台接入/节点/审计；新建会话、启停/释放、入口票据、文件管理、镜像预热、Harbor 浏览导入、平台公钥/配额/回调密钥；旧 `prototype/console-live.html` 已删除（[016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)） |
+| 实时控制台 | **已完成（unicore-web）**：总览/实例/实例详情（概览·入口·文件·日志）/模板/镜像/镜像仓库/资源规格/平台接入/节点/审计/使用手册；新建会话、启停/释放、入口票据、文件管理、镜像预热、Harbor 浏览导入、平台公钥/配额/回调密钥；模板/镜像列表操作统一收进「操作」列（版本管理弹窗）；旧 `prototype/console-live.html` 已删除（[016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>)） |
 | 管理端登录 | **暂缓**（按产品要求）；控制台**打开即进**（18443 网关的 Basic 认证已移除）；管理端默认免鉴权（`RUNTIME_ADMIN_TOKEN` 留空；lab 网关实现同源注入） |
+| 使用手册（Docs） | **平台内置 SOP 手册**：侧栏「帮助 → 使用手册」（`#/docs`）11 篇（快速开始/总览/新建会话/实例/模板/镜像/镜像仓库/资源规格/平台接入/节点与审计）；18 张真实界面截图 + 红框编号标注 + 图例；`#/docs/manage` 可新建/编辑/删除/排序（块编辑器：段落/小标题/步骤/提示/截图+标注）；数据表 `guide_doc`（迁移 007）+ `guide-docs` API。见 [016](<./docs/runbooks/016-容器中心控制台重构-unicore-web.md>) |
 | 前端规范 | 对齐 teachos `main` 设计体系：`--uc-*` tokens 同值映射 `teaching-tokens.css`、AntD 主题同源、系统字体栈；见 [unicore-web/README.md](<./unicore-web/README.md>) |
 | 联调部署 | **单节点已上线（2026-12-18）**：`192.168.22.244`（Docker 29.1.3 + 控制面 + PG + Node Agent + 控制台 + KasmVNC 桌面，`RUNTIME_MULTI_NODE=false`）；详见 [runbook 007](<./docs/runbooks/007-22.244-单节点部署记录.md>) |
 | 容器隔离增强 | **2026-12-21 已上线**：① 资源视图 — lxcfs 虚拟 `/proc` + cpuset 让容器内 `free -h`/`nproc` 显示自身限额（[008](<./docs/runbooks/008-容器资源视图隔离-lxcfs与cpuset.md>)）；② 工作区硬配额 — 每实例 ext4 loop 卷（`workspace.quota_gb`，默认 20G），`df -h /workspace` 显示固定容量、写满 ENOSPC（[009](<./docs/runbooks/009-工作区磁盘配额-loop卷.md>)） |

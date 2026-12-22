@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { App as AntdApp, Checkbox, Form, Input, InputNumber, Modal, Select } from 'antd';
-import { CaretRightOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { ImageOut, PlatformOut, TemplateOut, TemplateRelease } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
@@ -65,7 +65,7 @@ export default function TemplatesPage() {
   const [tplModal, setTplModal] = useState<{ template: TemplateOut | null } | null>(null);
   const [releaseFor, setReleaseFor] = useState<TemplateOut | null>(null);
   const [authFor, setAuthFor] = useState<TemplateOut | null>(null);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [versionsForId, setVersionsForId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft' | 'disabled'>('all');
 
@@ -97,37 +97,7 @@ export default function TemplatesPage() {
     });
   }, [templates, keyword, statusFilter]);
 
-  function toggle(id: string) {
-    setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
-
-  function publishRelease(r: TemplateRelease) {
-    api
-      .post(`/releases/${encodeURIComponent(r.id)}/publish`)
-      .then(() => {
-        message.success(`已发布 ${r.version}`);
-        state.reload();
-      })
-      .catch((e: Error) => message.error(e.message || '发布失败'));
-  }
-
-  function disableRelease(r: TemplateRelease) {
-    modal.confirm({
-      title: '停用模板版本',
-      content: `停用 v${r.version}？停用后不可再发布（需新建版本）；已运行的实例不受影响。`,
-      okText: '停用',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await api.post(`/releases/${encodeURIComponent(r.id)}/disable`);
-          message.success(`已停用 ${r.version}`);
-          state.reload();
-        } catch (e) {
-          message.error((e as Error).message || '停用失败');
-        }
-      },
-    });
-  }
+  const versionsFor = versionsForId ? templates.find((t) => t.id === versionsForId) || null : null;
 
   function deleteTemplate(t: TemplateOut) {
     modal.confirm({
@@ -139,6 +109,7 @@ export default function TemplatesPage() {
         try {
           await api.del(`/templates/${encodeURIComponent(t.id)}`);
           message.success('已删除模板 ' + t.code);
+          if (versionsForId === t.id) setVersionsForId(null);
           state.reload();
         } catch (e) {
           message.error((e as Error).message || '删除失败');
@@ -151,7 +122,7 @@ export default function TemplatesPage() {
     <>
       <PageHead
         title="模板"
-        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后可由平台授权使用。点「N 个版本」展开明细，发布 / 停用版本。"
+        subtitle="环境模板由「镜像版本 + 规格 + 入口」组成；发布后可由平台授权使用。版本查看 / 发布 / 停用都在行内「版本管理」里。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
@@ -171,7 +142,7 @@ export default function TemplatesPage() {
         <div className="panel">
           <Empty
             title="还没有模板"
-            hint="新建模板 → 新建版本（选镜像版本、规格与入口）→ 发布 → 授权平台。"
+            hint="新建模板 → 版本管理里新建版本（选镜像版本、规格与入口）→ 发布 → 授权平台。"
             action={
               <button className="btn btn--primary" type="button" onClick={() => setTplModal({ template: null })}>
                 新建模板
@@ -225,170 +196,78 @@ export default function TemplatesPage() {
                   </thead>
                   <tbody>
                     {filtered.map((t) => {
-                      const open = !!expanded[t.id];
                       const latest = t.latest_release || t.releases[0] || null;
                       const auths = (t.authorized_platform_ids || []).map((pid) => platformCode[pid] || pid);
                       return (
-                        <Fragment key={t.id}>
-                          <tr className={open ? 'is-open' : ''}>
-                            <td>
-                              <div className="name">
-                                <b>{t.name}</b>
-                                <small title={t.description || t.code}>
-                                  <span className="mono">{t.code}</span>
-                                  {t.description ? ` · ${t.description}` : ''}
-                                </small>
-                              </div>
-                            </td>
-                            <td>{templateStatusChip(t.status)}</td>
-                            <td>
-                              <button
-                                type="button"
-                                className={`expander${open ? ' is-open' : ''}`}
-                                aria-expanded={open}
-                                aria-label={`${open ? '收起' : '展开'} ${t.name} 的版本`}
-                                onClick={() => toggle(t.id)}
-                              >
-                                <CaretRightOutlined />
-                                <span>{t.releases.length} 个版本</span>
-                              </button>
-                              {latest ? (
-                                <div className="cell-sub">
+                        <tr key={t.id}>
+                          <td>
+                            <div className="name">
+                              <b>{t.name}</b>
+                              <small title={t.description || t.code}>
+                                <span className="mono">{t.code}</span>
+                                {t.description ? ` · ${t.description}` : ''}
+                              </small>
+                            </div>
+                          </td>
+                          <td>{templateStatusChip(t.status)}</td>
+                          <td>
+                            {latest ? (
+                              <>
+                                <div>
                                   <span className="mono">v{latest.version}</span>
-                                  {releaseStatusChip(latest.status)}
+                                  <span style={{ marginLeft: 6 }}>{releaseStatusChip(latest.status)}</span>
                                 </div>
-                              ) : null}
-                            </td>
-                            <td className="col-opt">
-                              {latest ? (
-                                <span className="mono cell-ref" title={latest.image_ref}>
-                                  {shortRef(latest.image_ref, 34)}
-                                </span>
-                              ) : (
-                                <span className="muted">—</span>
-                              )}
-                            </td>
-                            <td>
-                              {auths.length ? (
-                                <span className="chips-inline">
-                                  {auths.map((code) => (
-                                    <Chip key={code}>{code}</Chip>
-                                  ))}
-                                </span>
-                              ) : (
-                                <span className="muted">未授权</span>
-                              )}
-                            </td>
-                            <td className="act">
-                              <span className="act-links">
-                                <button
-                                  className="act-link"
-                                  type="button"
-                                  onClick={() => setTplModal({ template: t })}
-                                >
-                                  编辑
-                                </button>
-                                <button className="act-link" type="button" onClick={() => setReleaseFor(t)}>
-                                  新建版本
-                                </button>
-                                <button className="act-link" type="button" onClick={() => setAuthFor(t)}>
-                                  授权平台
-                                </button>
-                                <button
-                                  className="act-link act-link--danger"
-                                  type="button"
-                                  onClick={() => deleteTemplate(t)}
-                                >
-                                  删除
-                                </button>
+                                <div className="cell-sub">共 {t.releases.length} 个版本</div>
+                              </>
+                            ) : (
+                              <span className="muted">暂无版本</span>
+                            )}
+                          </td>
+                          <td className="col-opt">
+                            {latest ? (
+                              <span className="mono cell-ref" title={latest.image_ref}>
+                                {shortRef(latest.image_ref, 34)}
                               </span>
-                            </td>
-                          </tr>
-                          {open ? (
-                            <tr className="expand-row">
-                              <td colSpan={6}>
-                                <div className="expand-box">
-                                  <div className="expand-head">
-                                    <span>发布版本 · {t.releases.length} 个</span>
-                                    <button
-                                      className="btn btn--sm"
-                                      type="button"
-                                      onClick={() => setReleaseFor(t)}
-                                    >
-                                      <PlusOutlined /> 新建版本
-                                    </button>
-                                  </div>
-                                  {t.releases.length === 0 ? (
-                                    <div className="expand-empty">
-                                      还没有发布版本，点「新建版本」选择镜像版本、规格与入口。
-                                    </div>
-                                  ) : (
-                                    <div className="table-wrap">
-                                      <table className="table table--sub">
-                                        <thead>
-                                          <tr>
-                                            <th>版本</th>
-                                            <th>状态</th>
-                                            <th>镜像</th>
-                                            <th>规格 · 入口</th>
-                                            <th>创建时间</th>
-                                            <th className="th-act">操作</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {t.releases.map((r) => (
-                                            <tr key={r.id}>
-                                              <td className="mono">v{r.version}</td>
-                                              <td>{releaseStatusChip(r.status)}</td>
-                                              <td>
-                                                <span className="mono cell-ref" title={r.image_ref}>
-                                                  {shortRef(r.image_ref, 56)}
-                                                </span>
-                                              </td>
-                                              <td>
-                                                <span className="mono">
-                                                  {r.cpu}C / {fmtMem(r.memory_mb)} ·{' '}
-                                                  {ACCESS_LABEL[r.access_mode || 'vnc'] || r.access_mode}
-                                                  {r.access_port ? ` · :${r.access_port}` : ''}
-                                                </span>
-                                              </td>
-                                              <td className="mono">{fmtTimeShort(r.created_at)}</td>
-                                              <td className="act">
-                                                <span className="act-links">
-                                                  {r.status === 'draft' ? (
-                                                    <button
-                                                      className="act-link"
-                                                      type="button"
-                                                      onClick={() => publishRelease(r)}
-                                                    >
-                                                      发布
-                                                    </button>
-                                                  ) : null}
-                                                  {r.status === 'published' ? (
-                                                    <button
-                                                      className="act-link act-link--danger"
-                                                      type="button"
-                                                      onClick={() => disableRelease(r)}
-                                                    >
-                                                      停用
-                                                    </button>
-                                                  ) : null}
-                                                  {r.status === 'disabled' ? (
-                                                    <span className="muted">—</span>
-                                                  ) : null}
-                                                </span>
-                                              </td>
-                                            </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ) : null}
-                        </Fragment>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {auths.length ? (
+                              <span className="chips-inline">
+                                {auths.map((code) => (
+                                  <Chip key={code}>{code}</Chip>
+                                ))}
+                              </span>
+                            ) : (
+                              <span className="muted">未授权</span>
+                            )}
+                          </td>
+                          <td className="act">
+                            <span className="act-links">
+                              <button
+                                className="act-link"
+                                type="button"
+                                onClick={() => setTplModal({ template: t })}
+                              >
+                                编辑
+                              </button>
+                              <button className="act-link" type="button" onClick={() => setVersionsForId(t.id)}>
+                                版本管理
+                              </button>
+                              <button className="act-link" type="button" onClick={() => setAuthFor(t)}>
+                                授权平台
+                              </button>
+                              <button
+                                className="act-link act-link--danger"
+                                type="button"
+                                onClick={() => deleteTemplate(t)}
+                              >
+                                删除
+                              </button>
+                            </span>
+                          </td>
+                        </tr>
                       );
                     })}
                   </tbody>
@@ -409,6 +288,18 @@ export default function TemplatesPage() {
           onDone={() => {
             setTplModal(null);
             state.reload();
+          }}
+        />
+      ) : null}
+
+      {versionsFor ? (
+        <TemplateVersionsModal
+          template={versionsFor}
+          onClose={() => setVersionsForId(null)}
+          onReload={() => state.reload()}
+          onNewRelease={() => {
+            setReleaseFor(versionsFor);
+            setVersionsForId(null);
           }}
         />
       ) : null}
@@ -437,6 +328,136 @@ export default function TemplatesPage() {
         />
       ) : null}
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 模板版本管理（版本查看 / 发布 / 停用）                                  */
+/* ------------------------------------------------------------------ */
+
+function TemplateVersionsModal({
+  template,
+  onClose,
+  onReload,
+  onNewRelease,
+}: {
+  template: TemplateOut;
+  onClose: () => void;
+  onReload: () => void;
+  onNewRelease: () => void;
+}) {
+  const { message, modal } = AntdApp.useApp();
+
+  function publishRelease(r: TemplateRelease) {
+    api
+      .post(`/releases/${encodeURIComponent(r.id)}/publish`)
+      .then(() => {
+        message.success(`已发布 ${r.version}`);
+        onReload();
+      })
+      .catch((e: Error) => message.error(e.message || '发布失败'));
+  }
+
+  function disableRelease(r: TemplateRelease) {
+    modal.confirm({
+      title: '停用模板版本',
+      content: `停用 v${r.version}？停用后不可再发布（需新建版本）；已运行的实例不受影响。`,
+      okText: '停用',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await api.post(`/releases/${encodeURIComponent(r.id)}/disable`);
+          message.success(`已停用 ${r.version}`);
+          onReload();
+        } catch (e) {
+          message.error((e as Error).message || '停用失败');
+        }
+      },
+    });
+  }
+
+  return (
+    <Modal
+      open
+      title={`模板版本 · ${template.name}`}
+      onCancel={onClose}
+      footer={null}
+      width={900}
+      destroyOnClose
+    >
+      <div className="modal-head-row">
+        <div className="modal-head-meta">
+          <span className="mono">{template.code}</span>
+          <span className="muted">共 {template.releases.length} 个版本</span>
+          {template.description ? <span className="muted">{template.description}</span> : null}
+        </div>
+        <button className="btn btn--primary btn--sm" type="button" onClick={onNewRelease}>
+          <PlusOutlined /> 新建版本
+        </button>
+      </div>
+
+      {template.releases.length === 0 ? (
+        <Empty title="还没有发布版本" hint="点「新建版本」选择镜像版本、规格与入口。" />
+      ) : (
+        <div className="table-wrap">
+          <table className="table table--sub">
+            <thead>
+              <tr>
+                <th>版本</th>
+                <th>状态</th>
+                <th>镜像</th>
+                <th>规格 · 入口</th>
+                <th>创建时间</th>
+                <th className="th-act">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {template.releases.map((r) => (
+                <tr key={r.id}>
+                  <td className="mono">v{r.version}</td>
+                  <td>{releaseStatusChip(r.status)}</td>
+                  <td>
+                    <span className="mono cell-ref" title={r.image_ref}>
+                      {shortRef(r.image_ref, 52)}
+                    </span>
+                  </td>
+                  <td>
+                    <span className="mono">
+                      {r.cpu}C / {fmtMem(r.memory_mb)} · {ACCESS_LABEL[r.access_mode || 'vnc'] || r.access_mode}
+                      {r.access_port ? ` · :${r.access_port}` : ''}
+                    </span>
+                  </td>
+                  <td className="mono">{fmtTimeShort(r.created_at)}</td>
+                  <td className="act">
+                    <span className="act-links">
+                      {r.status === 'draft' ? (
+                        <button className="act-link" type="button" onClick={() => publishRelease(r)}>
+                          发布
+                        </button>
+                      ) : null}
+                      {r.status === 'published' ? (
+                        <button
+                          className="act-link act-link--danger"
+                          type="button"
+                          onClick={() => disableRelease(r)}
+                        >
+                          停用
+                        </button>
+                      ) : null}
+                      {r.status === 'disabled' ? <span className="muted">—</span> : null}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="hint" style={{ marginTop: 12 }}>
+        只有草稿版本可以发布；发布后不可修改，可停用（不可再发布，需新建版本）。
+      </p>
+    </Modal>
   );
 }
 

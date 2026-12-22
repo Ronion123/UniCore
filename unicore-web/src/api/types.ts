@@ -348,3 +348,37 @@ export interface ImagePullTask {
   node_key?: string;
   attempts?: number;
 }
+
+
+/* ============================ 使用手册（SOP 文档） ============================ */
+
+export interface GuideDocMark {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+}
+
+export type GuideDocBlock =
+  | { type: 'p' | 'h' | 'note'; text: string }
+  | { type: 'steps'; items: string[] }
+  | { type: 'image'; src: string; alt?: string; marks?: GuideDocMark[] };
+
+export interface GuideDoc {
+  id: string;
+  slug: string;
+  title: string;
+  module: string;
+  summary?: string | null;
+  sort_order: number;
+  status: string;
+  content: GuideDocBlock[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GuideDocListOut {
+  items: GuideDoc[];
+  total: number;
+}

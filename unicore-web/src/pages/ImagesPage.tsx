@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { App as AntdApp, Form, Input, InputNumber, Modal } from 'antd';
-import { CaretRightOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { ImageOut, ImageVersion, ImagePullTask } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
@@ -36,8 +36,7 @@ export default function ImagesPage() {
   const state = useAsync<{ items: ImageOut[] }>(() => api.get('/images'), []);
   const [imageModal, setImageModal] = useState<{ image: ImageOut | null } | null>(null);
   const [versionModal, setVersionModal] = useState<{ image: ImageOut; version: ImageVersion | null } | null>(null);
-  const [warming, setWarming] = useState<Record<string, boolean>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [versionsForId, setVersionsForId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft' | 'disabled'>('all');
 
@@ -62,9 +61,7 @@ export default function ImagesPage() {
     });
   }, [images, keyword, statusFilter]);
 
-  function toggle(id: string) {
-    setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
-  }
+  const versionsFor = versionsForId ? images.find((im) => im.id === versionsForId) || null : null;
 
   function deleteImage(img: ImageOut) {
     modal.confirm({
@@ -84,76 +81,11 @@ export default function ImagesPage() {
     });
   }
 
-  function publishVersion(v: ImageVersion) {
-    api
-      .post(`/versions/${encodeURIComponent(v.id)}/publish`)
-      .then(() => {
-        message.success(`已发布 v${v.version}`);
-        state.reload();
-      })
-      .catch((e: Error) => message.error(e.message || '发布失败'));
-  }
-
-  function disableVersion(v: ImageVersion) {
-    modal.confirm({
-      title: '停用镜像版本',
-      content: `停用 v${v.version}？停用后不能再被新的模板版本选用，且不可再发布。`,
-      okText: '停用',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await api.post(`/versions/${encodeURIComponent(v.id)}/disable`);
-          message.success(`已停用 v${v.version}`);
-          state.reload();
-        } catch (e) {
-          message.error((e as Error).message || '停用失败');
-        }
-      },
-    });
-  }
-
-  async function prewarm(v: ImageVersion) {
-    if (warming[v.id]) return;
-    const key = 'prewarm-' + v.id;
-    setWarming((prev) => ({ ...prev, [v.id]: true }));
-    message.open({ key, type: 'loading', content: `正在预热 v${v.version} 到节点…`, duration: 0 });
-    const stop = (type: 'success' | 'error', content: string) => {
-      message.open({ key, type, content, duration: 2.5 });
-      setWarming((prev) => ({ ...prev, [v.id]: false }));
-    };
-    try {
-      const task = await api.post<{ task_id: string }>(`/versions/${encodeURIComponent(v.id)}/prewarm`);
-      const taskId = task.task_id;
-      const started = Date.now();
-      const poll = async (): Promise<void> => {
-        if (Date.now() - started > 5 * 60 * 1000) {
-          stop('error', '预热超时，请稍后查看任务状态');
-          return;
-        }
-        const r = await api.get<ImagePullTask>(`/image-pull-tasks/${encodeURIComponent(taskId)}`);
-        if (r.status === 'failed') {
-          stop('error', r.message || '预热失败');
-          return;
-        }
-        if (r.status === 'succeeded') {
-          stop('success', r.message === 'cached' ? '节点已缓存该镜像' : '镜像拉取成功');
-          return;
-        }
-        window.setTimeout(() => {
-          void poll().catch((err: Error) => stop('error', err.message || '预热失败'));
-        }, 2500);
-      };
-      await poll();
-    } catch (e) {
-      stop('error', (e as Error).message || '预热失败');
-    }
-  }
-
   return (
     <>
       <PageHead
         title="镜像"
-        subtitle="镜像与版本：版本中的 image_ref 与 digest 是实际运行内容；发布后固定，供模板版本选用。点「N 个版本」展开版本明细。"
+        subtitle="镜像与版本：版本中的 image_ref 与 digest 是实际运行内容；发布后固定，供模板版本选用。版本查看 / 发布 / 预热 / 停用都在行内「版本管理」里。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
@@ -226,184 +158,68 @@ export default function ImagesPage() {
                   </thead>
                   <tbody>
                     {filtered.map((img) => {
-                      const open = !!expanded[img.id];
                       const latest = img.latest_version || img.versions[0] || null;
                       const hasPublished = (img.versions || []).some((v) => v.status === 'published');
                       return (
-                        <Fragment key={img.id}>
-                          <tr className={open ? 'is-open' : ''}>
-                            <td>
-                              <div className="name">
-                                <b>{img.name}</b>
-                                <small title={img.description || ''}>{img.description || '（无描述）'}</small>
-                              </div>
-                            </td>
-                            <td>{imageStatusChip(img.status)}</td>
-                            <td>
-                              <button
-                                type="button"
-                                className={`expander${open ? ' is-open' : ''}`}
-                                aria-expanded={open}
-                                aria-label={`${open ? '收起' : '展开'} ${img.name} 的版本`}
-                                onClick={() => toggle(img.id)}
-                              >
-                                <CaretRightOutlined />
-                                <span>{img.versions.length} 个版本</span>
-                              </button>
-                              {latest ? (
-                                <div className="cell-sub">
+                        <tr key={img.id}>
+                          <td>
+                            <div className="name">
+                              <b>{img.name}</b>
+                              <small title={img.description || ''}>{img.description || '（无描述）'}</small>
+                            </div>
+                          </td>
+                          <td>{imageStatusChip(img.status)}</td>
+                          <td>
+                            {latest ? (
+                              <>
+                                <div>
                                   <span className="mono">v{latest.version}</span>
-                                  {versionStatusChip(latest.status)}
+                                  <span style={{ marginLeft: 6 }}>{versionStatusChip(latest.status)}</span>
                                 </div>
-                              ) : null}
-                            </td>
-                            <td className="col-opt">
-                              <div className="kv-line">
-                                <em>基础系统</em>
-                                {img.base_os || '—'}
-                              </div>
-                              <div className="kv-line">
-                                <em>桌面</em>
-                                {img.desktop || '—'}
-                              </div>
-                            </td>
-                            <td className="act">
-                              <span className="act-links">
-                                <button
-                                  className="act-link"
-                                  type="button"
-                                  onClick={() => setImageModal({ image: img })}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  className="act-link"
-                                  type="button"
-                                  onClick={() => setVersionModal({ image: img, version: null })}
-                                >
-                                  新增版本
-                                </button>
-                                <button
-                                  className="act-link act-link--danger"
-                                  type="button"
-                                  disabled={hasPublished}
-                                  title={hasPublished ? '仍有已发布版本，需先停用后才能删除镜像' : undefined}
-                                  onClick={() => deleteImage(img)}
-                                >
-                                  删除
-                                </button>
-                              </span>
-                            </td>
-                          </tr>
-                          {open ? (
-                            <tr className="expand-row">
-                              <td colSpan={5}>
-                                <div className="expand-box">
-                                  <div className="expand-head">
-                                    <span>镜像版本 · {img.versions.length} 个</span>
-                                    <button
-                                      className="btn btn--sm"
-                                      type="button"
-                                      onClick={() => setVersionModal({ image: img, version: null })}
-                                    >
-                                      <PlusOutlined /> 新增版本
-                                    </button>
-                                  </div>
-                                  {img.versions.length === 0 ? (
-                                    <div className="expand-empty">
-                                      还没有镜像版本，点「新增版本」填写 image_ref 与 digest。
-                                    </div>
-                                  ) : (
-                                    <div className="table-wrap">
-                                      <table className="table table--sub">
-                                        <thead>
-                                          <tr>
-                                            <th>版本</th>
-                                            <th>状态</th>
-                                            <th>镜像引用</th>
-                                            <th>摘要</th>
-                                            <th>大小</th>
-                                            <th>来源</th>
-                                            <th className="th-act">操作</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {img.versions.map((v) => {
-                                            const isDraft = v.status === 'draft';
-                                            const isPublished = v.status === 'published';
-                                            const canWarm = isPublished && (v.image_ref || '').includes('@sha256:');
-                                            return (
-                                              <tr key={v.id}>
-                                                <td className="mono">v{v.version}</td>
-                                                <td>{versionStatusChip(v.status)}</td>
-                                                <td>
-                                                  <span className="mono cell-ref" title={v.image_ref}>
-                                                    {shortRef(v.image_ref, 58)}
-                                                  </span>
-                                                </td>
-                                                <td>
-                                                  <span className="mono" title={v.digest || ''}>
-                                                    {shortDigest(v.digest)}
-                                                  </span>
-                                                </td>
-                                                <td className="mono">{fmtSize(v.size_bytes)}</td>
-                                                <td>
-                                                  <Chip>{v.source === 'registry' ? '仓库导入' : '手工登记'}</Chip>
-                                                </td>
-                                                <td className="act">
-                                                  <span className="act-links">
-                                                    {isDraft && v.source !== 'registry' ? (
-                                                      <button
-                                                        className="act-link"
-                                                        type="button"
-                                                        onClick={() => setVersionModal({ image: img, version: v })}
-                                                      >
-                                                        编辑
-                                                      </button>
-                                                    ) : null}
-                                                    {isDraft ? (
-                                                      <button
-                                                        className="act-link"
-                                                        type="button"
-                                                        onClick={() => publishVersion(v)}
-                                                      >
-                                                        发布
-                                                      </button>
-                                                    ) : null}
-                                                    {canWarm ? (
-                                                      <button
-                                                        className="act-link"
-                                                        type="button"
-                                                        disabled={!!warming[v.id]}
-                                                        onClick={() => prewarm(v)}
-                                                      >
-                                                        <ThunderboltOutlined /> {warming[v.id] ? '预热中…' : '预热'}
-                                                      </button>
-                                                    ) : null}
-                                                    {isPublished ? (
-                                                      <button
-                                                        className="act-link act-link--danger"
-                                                        type="button"
-                                                        onClick={() => disableVersion(v)}
-                                                      >
-                                                        停用
-                                                      </button>
-                                                    ) : null}
-                                                    {!isDraft && !isPublished ? <span className="muted">—</span> : null}
-                                                  </span>
-                                                </td>
-                                              </tr>
-                                            );
-                                          })}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ) : null}
-                        </Fragment>
+                                <div className="cell-sub">共 {img.versions.length} 个版本</div>
+                              </>
+                            ) : (
+                              <span className="muted">暂无版本</span>
+                            )}
+                          </td>
+                          <td className="col-opt">
+                            <div className="kv-line">
+                              <em>基础系统</em>
+                              {img.base_os || '—'}
+                            </div>
+                            <div className="kv-line">
+                              <em>桌面</em>
+                              {img.desktop || '—'}
+                            </div>
+                          </td>
+                          <td className="act">
+                            <span className="act-links">
+                              <button
+                                className="act-link"
+                                type="button"
+                                onClick={() => setImageModal({ image: img })}
+                              >
+                                编辑
+                              </button>
+                              <button
+                                className="act-link"
+                                type="button"
+                                onClick={() => setVersionsForId(img.id)}
+                              >
+                                版本管理
+                              </button>
+                              <button
+                                className="act-link act-link--danger"
+                                type="button"
+                                disabled={hasPublished}
+                                title={hasPublished ? '仍有已发布版本，需先停用后才能删除镜像' : undefined}
+                                onClick={() => deleteImage(img)}
+                              >
+                                删除
+                              </button>
+                            </span>
+                          </td>
+                        </tr>
                       );
                     })}
                   </tbody>
@@ -427,6 +243,22 @@ export default function ImagesPage() {
         />
       ) : null}
 
+      {versionsFor ? (
+        <ImageVersionsModal
+          image={versionsFor}
+          onClose={() => setVersionsForId(null)}
+          onReload={() => state.reload()}
+          onNew={() => {
+            setVersionModal({ image: versionsFor, version: null });
+            setVersionsForId(null);
+          }}
+          onEdit={(v) => {
+            setVersionModal({ image: versionsFor, version: v });
+            setVersionsForId(null);
+          }}
+        />
+      ) : null}
+
       {versionModal ? (
         <ImageVersionModal
           image={versionModal.image}
@@ -439,6 +271,192 @@ export default function ImagesPage() {
         />
       ) : null}
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 镜像版本管理（版本查看 / 编辑草稿 / 发布 / 预热 / 停用）                 */
+/* ------------------------------------------------------------------ */
+
+function ImageVersionsModal({
+  image,
+  onClose,
+  onReload,
+  onNew,
+  onEdit,
+}: {
+  image: ImageOut;
+  onClose: () => void;
+  onReload: () => void;
+  onNew: () => void;
+  onEdit: (v: ImageVersion) => void;
+}) {
+  const { message, modal } = AntdApp.useApp();
+  const [warming, setWarming] = useState<Record<string, boolean>>({});
+
+  function publishVersion(v: ImageVersion) {
+    api
+      .post(`/versions/${encodeURIComponent(v.id)}/publish`)
+      .then(() => {
+        message.success(`已发布 v${v.version}`);
+        onReload();
+      })
+      .catch((e: Error) => message.error(e.message || '发布失败'));
+  }
+
+  function disableVersion(v: ImageVersion) {
+    modal.confirm({
+      title: '停用镜像版本',
+      content: `停用 v${v.version}？停用后不能再被新的模板版本选用，且不可再发布。`,
+      okText: '停用',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await api.post(`/versions/${encodeURIComponent(v.id)}/disable`);
+          message.success(`已停用 v${v.version}`);
+          onReload();
+        } catch (e) {
+          message.error((e as Error).message || '停用失败');
+        }
+      },
+    });
+  }
+
+  async function prewarm(v: ImageVersion) {
+    if (warming[v.id]) return;
+    const key = 'prewarm-' + v.id;
+    setWarming((prev) => ({ ...prev, [v.id]: true }));
+    message.open({ key, type: 'loading', content: `正在预热 v${v.version} 到节点…`, duration: 0 });
+    const stop = (type: 'success' | 'error', content: string) => {
+      message.open({ key, type, content, duration: 2.5 });
+      setWarming((prev) => ({ ...prev, [v.id]: false }));
+    };
+    try {
+      const task = await api.post<{ task_id: string }>(`/versions/${encodeURIComponent(v.id)}/prewarm`);
+      const taskId = task.task_id;
+      const started = Date.now();
+      const poll = async (): Promise<void> => {
+        if (Date.now() - started > 5 * 60 * 1000) {
+          stop('error', '预热超时，请稍后查看任务状态');
+          return;
+        }
+        const r = await api.get<ImagePullTask>(`/image-pull-tasks/${encodeURIComponent(taskId)}`);
+        if (r.status === 'failed') {
+          stop('error', r.message || '预热失败');
+          return;
+        }
+        if (r.status === 'succeeded') {
+          stop('success', r.message === 'cached' ? '节点已缓存该镜像' : '镜像拉取成功');
+          return;
+        }
+        window.setTimeout(() => {
+          void poll().catch((err: Error) => stop('error', err.message || '预热失败'));
+        }, 2500);
+      };
+      await poll();
+    } catch (e) {
+      stop('error', (e as Error).message || '预热失败');
+    }
+  }
+
+  return (
+    <Modal open title={`镜像版本 · ${image.name}`} onCancel={onClose} footer={null} width={980} destroyOnClose>
+      <div className="modal-head-row">
+        <div className="modal-head-meta">
+          <span className="muted">共 {image.versions.length} 个版本</span>
+          {image.base_os ? <span className="muted">基础系统 {image.base_os}</span> : null}
+          {image.desktop ? <span className="muted">桌面 {image.desktop}</span> : null}
+        </div>
+        <button className="btn btn--primary btn--sm" type="button" onClick={onNew}>
+          <PlusOutlined /> 新增版本
+        </button>
+      </div>
+
+      {image.versions.length === 0 ? (
+        <Empty title="还没有镜像版本" hint="点「新增版本」填写 image_ref 与 digest。" />
+      ) : (
+        <div className="table-wrap">
+          <table className="table table--sub">
+            <thead>
+              <tr>
+                <th>版本</th>
+                <th>状态</th>
+                <th>镜像引用</th>
+                <th>摘要</th>
+                <th>大小</th>
+                <th>来源</th>
+                <th className="th-act">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {image.versions.map((v) => {
+                const isDraft = v.status === 'draft';
+                const isPublished = v.status === 'published';
+                const canWarm = isPublished && (v.image_ref || '').includes('@sha256:');
+                return (
+                  <tr key={v.id}>
+                    <td className="mono">v{v.version}</td>
+                    <td>{versionStatusChip(v.status)}</td>
+                    <td>
+                      <span className="mono cell-ref" title={v.image_ref}>
+                        {shortRef(v.image_ref, 46)}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="mono" title={v.digest || ''}>
+                        {shortDigest(v.digest)}
+                      </span>
+                    </td>
+                    <td className="mono">{fmtSize(v.size_bytes)}</td>
+                    <td>
+                      <Chip>{v.source === 'registry' ? '仓库导入' : '手工登记'}</Chip>
+                    </td>
+                    <td className="act">
+                      <span className="act-links">
+                        {isDraft && v.source !== 'registry' ? (
+                          <button className="act-link" type="button" onClick={() => onEdit(v)}>
+                            编辑
+                          </button>
+                        ) : null}
+                        {isDraft ? (
+                          <button className="act-link" type="button" onClick={() => publishVersion(v)}>
+                            发布
+                          </button>
+                        ) : null}
+                        {canWarm ? (
+                          <button
+                            className="act-link"
+                            type="button"
+                            disabled={!!warming[v.id]}
+                            onClick={() => prewarm(v)}
+                          >
+                            <ThunderboltOutlined /> {warming[v.id] ? '预热中…' : '预热'}
+                          </button>
+                        ) : null}
+                        {isPublished ? (
+                          <button
+                            className="act-link act-link--danger"
+                            type="button"
+                            onClick={() => disableVersion(v)}
+                          >
+                            停用
+                          </button>
+                        ) : null}
+                        {!isDraft && !isPublished ? <span className="muted">—</span> : null}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="hint" style={{ marginTop: 12 }}>
+        草稿版本可编辑 / 发布；已发布版本固定不可改，可预热到节点或停用（停用后不可再发布）。
+      </p>
+    </Modal>
   );
 }
 

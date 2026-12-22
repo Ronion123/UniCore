@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   ApiOutlined,
   AppstoreOutlined,
+  BookOutlined,
   CloudServerOutlined,
   ClusterOutlined,
   ContainerOutlined,
@@ -48,6 +49,10 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
       { to: '/events', label: '审计', icon: <FieldTimeOutlined /> },
     ],
   },
+  {
+    group: '帮助',
+    items: [{ to: '/docs', label: '使用手册', icon: <BookOutlined /> }],
+  },
 ];
 
 const CRUMB: Record<string, string> = {
@@ -60,6 +65,8 @@ const CRUMB: Record<string, string> = {
   '/platforms': '平台接入',
   '/nodes': '节点',
   '/events': '审计',
+  '/docs': '使用手册',
+  '/docs/manage': '文档管理',
 };
 
 export default function AppShell() {
@@ -86,6 +93,8 @@ export default function AppShell() {
   const crumb = useMemo(() => {
     const p = location.pathname;
     if (p.startsWith('/instances/')) return '实例详情';
+    if (p === '/docs/manage') return '文档管理';
+    if (p.startsWith('/docs/')) return '使用手册';
     return CRUMB[p] || '总览';
   }, [location.pathname]);
 

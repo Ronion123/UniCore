@@ -103,35 +103,62 @@
 | 旧栈控制台 | `http://192.168.22.244:18080/` | 免登录 |
 | 旧 `console-live.html` / `console.html` / `architecture.html` | — | 已删除 |
 
-### 2.5 列表化重构：模板页 / 镜像页（2026-12-22 下午）
+### 2.5 列表化重构：模板页 / 镜像页（最终版：全部操作收进操作区）
 
-**参考**：teachos `main` 的管理平台列表（`teachos-web/src/pages/CourseBasicData/index.tsx`）——卡片标题 + 右上「刷新 / 新增」→ 表格列 → 最右「操作」列（文字链 编辑 / 危险色 删除 + Popconfirm），状态用 Tag，删除有禁用态 + 原因提示。本次按同一套模式重构，替代原来的「大卡片 + 内嵌版本表」布局。
+**参考**：teachos `main` 的管理平台列表（`teachos-web/src/pages/CourseBasicData/index.tsx`）——卡片标题 + 右上「刷新 / 新增」→ 表格列 → 最右「操作」列（文字链 编辑 / 危险色 删除 + 确认），状态用 Tag，删除有禁用态 + 原因提示。
 
 **模板页（`TemplatesPage.tsx`）**
 
 - 主列表：`模板（名称 + code · 描述） | 状态 | 版本 | 镜像 | 授权平台 | 操作`
-- 行操作文字链：**编辑**（新增，PATCH `/templates/{id}` 改 name/description，code 不可改）· **新建版本** · **授权平台** · **删除**
-- 「版本」列：`N 个版本` 展开器 + 最新版本 `vX.Y.Z` 状态；点开展开行内子表：`版本 | 状态 | 镜像 | 规格·入口 | 创建时间 | 操作（发布 / 停用）`，可多行同时展开
+- 版本列只展示摘要：最新版本 `vX.Y.Z` + 状态 + 「共 N 个版本」（不再做行内折叠展开）
+- **操作列**：`编辑` · `版本管理` · `授权平台` · `删除`
+  - 编辑 → 弹窗改 name / description（code 只读）
+  - **版本管理** → `TemplateVersionsModal`：版本表 `版本 | 状态 | 镜像 | 规格·入口 | 创建时间 | 操作（发布 / 停用）`，右上「新建版本」；只有草稿可发布；已发布可停用（弹 confirm：停用后不可再发布，需新建版本）
+  - 授权平台 → 多选平台保存授权
+  - 删除 → 确认后删除模板及全部版本
 - 工具栏：搜索（名称 / code / 描述）+ 状态分段（全部 / 已发布 / 草稿 / 已停用，带计数）+ 共 N 个
-- 停用（不可再发布）增加 confirm：`停用 vX？停用后不可再发布（需新建版本）；已运行的实例不受影响。`
 
 **镜像页（`ImagesPage.tsx`）**
 
 - 主列表：`镜像（名称 + 描述） | 状态 | 版本 | 基础系统 · 桌面 | 操作`
-- 行操作文字链：**编辑** · **新增版本** · **删除**（仍有已发布版本时禁用并 title 提示「需先停用后才能删除镜像」）
-- 「版本」列展开子表：`版本 | 状态 | 镜像引用 | 摘要 | 大小 | 来源 | 操作（编辑草稿 / 发布 / 预热 / 停用）`
+- 版本列：最新版本 + 状态 + 「共 N 个版本」
+- **操作列**：`编辑` · `版本管理` · `删除`（仍有已发布版本时禁用并 title 提示「需先停用后才能删除镜像」）
+- **版本管理** → `ImageVersionsModal`：`版本 | 状态 | 镜像引用 | 摘要 | 大小 | 来源 | 操作（编辑草稿 / 发布 / 预热 / 停用）`，右上「新增版本」；草稿可编辑（registry 导入不可改）；已发布可预热（`@sha256:` 版本）或停用（confirm）
 - 工具栏：搜索（名称 / 描述 / 基础系统 / 桌面）+ 状态分段 + 共 N 个
-- 停用镜像版本增加 confirm：`停用 vX？停用后不能再被新的模板版本选用，且不可再发布。`
 
-**列表细节（对齐管理端表格式）**
+**列表细节**
 
-- 行操作统一为文字链（`.act-link`：靛蓝，删除红色，禁用灰）；表头/操作列右对齐；展开按钮用 CaretRight 旋转表示开合（`aria-expanded`）
-- 操作列 `position: sticky; right: 0`（等价 antd Table 的 `fixed: 'right'`）——窄屏横向滚动时操作始终可点
-- `≤1180px`：隐藏次要列（模板的「镜像」、镜像的「基础系统·桌面」）+ 收紧 padding/操作间距/描述截断；**1024 下 5 列表格宽 695 = 容器宽 695，无横向滚动**；1440 显示全列
-- 列表用 `.list-table` 局部样式，其它页面表格不受影响
-- 空态：无数据时保留引导 Empty；筛选无结果显示「没有匹配的模板/镜像」
+- 行操作统一为文字链 `.act-link`（靛蓝；删除 / 停用红色；禁用灰）；操作列右对齐
+- 操作列 `position: sticky; right: 0`（等价 antd Table `fixed: 'right'`）——窄屏横向滚动时操作始终可点
+- `≤1180px`：隐藏次要列（模板的「镜像」、镜像的「基础系统·桌面」）+ 收紧 padding / 操作间距 / 描述截断；**1024 下表格恰好放下、无横向滚动**；1440 显示全列
+- 列表样式仅作用于 `.list-table`；其它页面表格不受影响
+- 空态：无数据时保留引导 Empty；筛选无结果显示「没有匹配的模板 / 镜像」
 
-**验证（2026-12-22）**：CDP 交互冒烟通过 — 模板 5 行 / 镜像 4 行；展开 2 个版本子表（发布/停用/编辑/预热按钮齐全）；搜索 `code-server` 命中 1 行；状态「草稿」→ 空态；编辑模板弹窗（code 禁用）；新建版本弹窗；编辑镜像弹窗；停用 confirm 弹窗；0 控制台错误。截图：`06-console-images.png`、`07-templates-expanded.png`、`08-images-expanded.png`，模板主列表见 `03-console-templates.png`。
+> 演进说明：2.5 第一版曾做「行内展开版本子表」；按用户反馈「不要在列表上集成折叠展开面板，版本查看和停用都集成到操作区」，已改为现在的「版本管理」弹窗方案，行内展开相关代码与样式全部移除。
+
+### 2.6 平台使用手册（Docs）与文档管理
+
+在控制台里新增**使用手册**页面（不是仓库里的 markdown，而是平台自带、可管理的 SOP 文档）：
+
+- **入口**：侧栏「帮助 → 使用手册」；路由 `#/docs`（+ `#/docs/:slug` 深链）；文档管理 `#/docs/manage`
+- **数据**：`guide_doc` 表（迁移 `db/init/007_guide_docs.sql`）；管理 API `GET / POST / PATCH / DELETE /api/admin/v1/runtime/guide-docs`
+- **内容模型**：`content` 为 JSON blocks — `p` 段落、`h` 小标题、`note` 提示、`steps` 有序步骤、`image` 截图（`src` / `alt` / `marks`）
+  - `marks` 为**百分比坐标** `{x,y,w,h,text}`（相对截图宽高）；前端在截图上叠加红色框 + 编号圆点，并在图下列出同号图例 —— 即「在截图上标记清楚」
+- **手册内容（11 篇）**：快速开始 → 总览 → 新建会话 → 实例列表 → 实例详情（概览/入口/文件/日志）→ 模板 → 镜像 → 镜像仓库 → 资源规格 → 平台接入 → 节点与审计
+  - 18 张真实界面截图：`unicore-web/public/guide/*.png`（1424×805），每张带 2~4 个标注
+  - seed 源：`scripts/guide_docs_seed.json`；同步脚本 `scripts/seed_guide_docs.py`（按 slug upsert，支持 `--base`）
+- **文档管理**（`DocsManagePage`）：列表（顺序 / 文档 / 模块 / 状态 / 更新时间 / 操作：查看·编辑·删除）
+  - 新建 / 编辑弹窗：标题、slug、模块、排序、状态（已发布 / 草稿）、摘要 + **内容块编辑器**
+  - 块编辑器：切换类型（段落 / 小标题 / 步骤 / 提示 / 截图）、上移 / 下移 / 删除、添加内容块；截图块可选内置截图，标注按 `x,y,w,h,说明` 每行一条
+  - 草稿状态的文档不出现在「使用手册」与目录里
+- **验证**：手册页 11 篇目录、截图加载、红框 + 编号 + 图例对齐；模板篇 4 图 12 标注；文档管理列表 11 行；编辑弹窗 6 块回填；新建（段落 + 步骤 + 截图）→ 编辑 → 删除 UI 全链路通过；0 控制台错误
+
+### 2.7 部署备注（本次）
+
+- 后端：`app/models.py` + `app/schemas.py` + `app/routers/guide_docs.py` + `app/main.py`；迁移 007 已应用于两栈 DB
+- 旧栈 `unicore-control` 之前用旧镜像运行，**缺 006 迁移列**（`instance.image_digest` 等）；同步最新 app 代码后已把 006 一并应用到旧栈 DB（`unicore`），接口恢复
+- 前端 `dist` 同步到两栈站点目录（含 `guide/` 18 张截图）
+- seed 已同步到两栈 API（旧栈 18000 / lab 18443），各 11 篇
 
 ## 3. 页面与功能映射（console-live.html → unicore-web）
 
@@ -184,11 +211,14 @@
 - 新控制台总览：`docs/screenshots/unicore-web/02-console-overview.png`
 - 新控制台模板：`docs/screenshots/unicore-web/03-console-templates.png`
 - 新控制台文件页签：`docs/screenshots/unicore-web/04-console-files.png`
-- lab 网关（18443）镜像仓库：`docs/screenshots/unicore-web/05-lab-registries.png`
-- 模板列表（列表化重构后）：`docs/screenshots/unicore-web/03-console-templates.png`
-- 镜像列表：`docs/screenshots/unicore-web/06-console-images.png`
-- 模板列表 · 展开版本：`docs/screenshots/unicore-web/07-templates-expanded.png`
-- 镜像列表 · 展开版本：`docs/screenshots/unicore-web/08-images-expanded.png`
+- 模板列表（最终版）：`docs/screenshots/unicore-web/03-console-templates.png`
+- 镜像列表（最终版）：`docs/screenshots/unicore-web/06-console-images.png`
+- 模板版本管理弹窗：`docs/screenshots/unicore-web/07-templates-versions.png`
+- 镜像版本管理弹窗：`docs/screenshots/unicore-web/08-images-versions.png`
+- 使用手册 · 首页：`docs/screenshots/unicore-web/09-docs-overview.png`
+- 使用手册 · 标注截图（红框 + 编号 + 图例）：`docs/screenshots/unicore-web/10-docs-marked-figure.png`
+- 文档管理：`docs/screenshots/unicore-web/11-docs-manage.png`
+- 文档编辑弹窗：`docs/screenshots/unicore-web/12-docs-edit.png`
 
 ## 5. 已知边界
 

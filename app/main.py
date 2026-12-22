@@ -15,7 +15,17 @@ from sqlalchemy import text
 from .config import settings
 from .db import SessionLocal
 from .registry_security import PolicyError, grant, read_secret
-from .routers import catalog, console, nodes, openapi_platform, platforms, registries, sessions, templates
+from .routers import (
+    catalog,
+    console,
+    guide_docs,
+    nodes,
+    openapi_platform,
+    platforms,
+    registries,
+    sessions,
+    templates,
+)
 from .runtime_leader import LeaderLock
 from .runtime_maintenance import maintenance_loop
 from .runtime_pulls import pull_loop
@@ -81,6 +91,7 @@ if _origins:
 # 管理端：/api/admin/v1/runtime/*
 app.include_router(catalog.router, prefix=settings.admin_prefix)
 app.include_router(templates.router, prefix=settings.admin_prefix)
+app.include_router(guide_docs.router, prefix=settings.admin_prefix)
 app.include_router(console.router, prefix=settings.admin_prefix)
 app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)

@@ -612,3 +612,44 @@ class RegistryImportIn(BaseModel):
     description: str | None = None
     arch: str | None = Field(default=None, max_length=64)
     notes: str | None = None
+
+
+# ============================ 平台使用手册（SOP）============================
+
+
+class GuideDocCreateIn(BaseModel):
+    slug: str = Field(min_length=2, max_length=80)
+    title: str = Field(min_length=1, max_length=160)
+    module: str = Field(default="", max_length=60)
+    summary: str | None = Field(default=None, max_length=500)
+    sort_order: int = Field(default=0, ge=0, le=9999)
+    status: Literal["published", "draft"] = "published"
+    content: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class GuideDocUpdateIn(BaseModel):
+    slug: str | None = Field(default=None, min_length=2, max_length=80)
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    module: str | None = Field(default=None, max_length=60)
+    summary: str | None = Field(default=None, max_length=500)
+    sort_order: int | None = Field(default=None, ge=0, le=9999)
+    status: Literal["published", "draft"] | None = None
+    content: list[dict[str, Any]] | None = None
+
+
+class GuideDocOut(BaseModel):
+    id: uuid.UUID
+    slug: str
+    title: str
+    module: str
+    summary: str | None = None
+    sort_order: int
+    status: str
+    content: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class GuideDocListOut(BaseModel):
+    items: list[GuideDocOut]
+    total: int

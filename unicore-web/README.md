@@ -78,7 +78,11 @@ unicore-web/
    │  ├─ ProfilesPage.tsx        # 资源规格
    │  ├─ PlatformsPage.tsx       # 平台接入（公钥/配额/回调密钥/详情）
    │  ├─ NodesPage.tsx           # 节点
-   │  └─ EventsPage.tsx          # 审计（搜索）
+   │  ├─ EventsPage.tsx          # 审计（搜索）
+   │  ├─ DocsPage.tsx            # 使用手册（SOP：目录 + 步骤 + 截图标注）
+   │  ├─ DocsManagePage.tsx      # 文档管理（列表 + 块编辑器：段落/步骤/截图+标注）
+   │  └─ guideAssets.ts          # 手册内置截图清单（public/guide/*.png）
+   ├─ public/guide/              # 手册界面截图（18 张，含标注坐标在 seed 中）
    ├─ styles/tokens.css
    ├─ styles/app.less
    └─ utils/format.ts        # 时间/大小/状态文案/事件标签（唯一入口）
@@ -98,6 +102,8 @@ unicore-web/
 | `#/platforms` | 平台接入 |
 | `#/nodes` | 节点 |
 | `#/events` | 审计 |
+| `#/docs` · `#/docs/:slug` | 使用手册（SOP 手册，深链到篇） |
+| `#/docs/manage` | 文档管理（新建 / 编辑 / 删除 / 排序） |
 
 > 用 HashRouter 是为了静态托管（python http.server / nginx 无 rewrite）下刷新不 404。
 
@@ -116,3 +122,11 @@ unicore-web/
    - lab 网关：`/data/uc-harbor-lab/unicore-web/dist/`（`https://192.168.22.244:18443/`）
    - 旧栈：`/data/unicore/site/`（`http://192.168.22.244:18080/`）
 3. lab 网关由 `deploy/harbor-lab/compose.yml` 把 `../../unicore-web/dist` 挂到 `/site:ro`；nginx 8443 `index index.html`、无 `auth_basic`。改配置后：`docker compose --env-file /data/uc-private/demo.env -f deploy/harbor-lab/compose.yml up -d --force-recreate gateway`。
+
+
+## 使用手册（Docs）数据
+
+- 数据源：`GET /api/admin/v1/runtime/guide-docs`（表 `guide_doc`，迁移 `db/init/007_guide_docs.sql`）。
+- 手册内容为 `content` blocks：`p` / `h` / `note` / `steps` / `image`（`marks` 为相对截图的百分比坐标 `x,y,w,h,text`，前端渲染红框 + 编号 + 图例）。
+- 内置截图：`public/guide/*.png`（清单见 `src/pages/guideAssets.ts`）。
+- seed：`scripts/guide_docs_seed.json` + `scripts/seed_guide_docs.py`（按 slug upsert，可指向 18000 或 18443）。

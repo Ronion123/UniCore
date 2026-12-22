@@ -547,3 +547,23 @@ class WebhookEvent(Base):
 Index("ix_webhook_event_due", WebhookEvent.status, WebhookEvent.next_attempt_at)
 Index("ix_template_release_status", TemplateRelease.template_id, TemplateRelease.status)
 Index("ix_idempotency_expires", IdempotencyRecord.expires_at)
+
+
+# ============================ 平台使用手册（SOP）============================
+
+
+class GuideDoc(Base, TimestampMixin):
+    """平台使用手册 / SOP 文档（控制台「文档管理」维护）。"""
+
+    __tablename__ = "guide_doc"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    module: Mapped[str] = mapped_column(String(60), nullable=False, default="", server_default=text("''"))
+    summary: Mapped[str | None] = mapped_column(Text)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="published", server_default=text("'published'")
+    )
+    content: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))

@@ -10,6 +10,8 @@ import ProfilesPage from './pages/ProfilesPage';
 import PlatformsPage from './pages/PlatformsPage';
 import NodesPage from './pages/NodesPage';
 import EventsPage from './pages/EventsPage';
+import DocsPage from './pages/DocsPage';
+import DocsManagePage from './pages/DocsManagePage';
 
 export default function App() {
   return (
@@ -25,6 +27,9 @@ export default function App() {
         <Route path="/platforms" element={<PlatformsPage />} />
         <Route path="/nodes" element={<NodesPage />} />
         <Route path="/events" element={<EventsPage />} />
+        <Route path="/docs" element={<DocsPage />} />
+        <Route path="/docs/manage" element={<DocsManagePage />} />
+        <Route path="/docs/:slug" element={<DocsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
