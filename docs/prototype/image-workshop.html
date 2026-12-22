@@ -1,0 +1,1084 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>镜像工坊 · UniCore 产品原型</title>
+<style>
+:root{
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif;
+  --mono: 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas', 'JetBrains Mono', monospace;
+  --ink:#172033; --ink2:#475569; --muted:#64748b; --disabled:#94a3b8;
+  --page:#f5f7fb; --card:#ffffff; --border:#e2e8f0; --border-strong:#cbd5e1;
+  --pri:#5450e0; --pri-dark:#4743c7; --pri-soft:#f3f0ff; --pri-line:#d1c9ff;
+  --ok:#047857; --ok-soft:#ecfdf5; --ok-line:#a7f3d0;
+  --bad:#b91c1c; --bad-soft:#fef2f2; --bad-line:#fecaca;
+  --warn:#b45309; --warn-soft:#fffbeb; --warn-line:#fde68a;
+}
+*{box-sizing:border-box;}
+html{scroll-behavior:smooth;}
+body{margin:0; background:var(--page); color:var(--ink); font-family:var(--sans); font-size:14px; line-height:1.6; -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums;}
+button{font-family:inherit; font-size:inherit; color:inherit; background:none; border:none; padding:0; cursor:pointer;}
+input,textarea,select{font-family:inherit; font-size:inherit; color:inherit;}
+a{color:inherit;}
+.ic{display:inline-flex; align-items:center; justify-content:center; flex:none; line-height:0;}
+.ic svg{width:1em; height:1em; display:block;}
+.mono{font-family:var(--mono); font-size:12.5px;}
+.muted{color:var(--muted);}
+.spacer{flex:1;}
+[hidden]{display:none !important;}
+
+/* ---------- shell ---------- */
+.app{display:flex; min-height:100vh;}
+.side{width:240px; flex:none; position:sticky; top:0; height:100vh; overflow:auto; background:var(--card); border-right:1px solid var(--border); display:flex; flex-direction:column;}
+.brand{height:56px; flex:none; display:flex; align-items:center; gap:10px; padding:0 16px; border-bottom:1px solid #eef2f7;}
+.brand-logo{width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,#5b57e8,#7d72f2); color:#fff; display:grid; place-items:center; font-weight:700; font-size:15px; box-shadow:0 2px 6px rgba(84,80,224,.3);}
+.brand-name{font-size:16px; font-weight:700; line-height:1.2; letter-spacing:-.01em;}
+.brand-sub{font-size:11px; color:var(--disabled); line-height:1.4; margin-top:2px;}
+.nav{flex:1; padding:8px 12px 18px; overflow:auto;}
+.nav-group{font-size:11px; letter-spacing:.08em; color:var(--disabled); padding:14px 10px 6px; font-weight:600;}
+.nav-item{display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:8px 10px; border-radius:8px; color:var(--ink2); font-size:13.5px; margin-bottom:2px; transition:background .12s;}
+.nav-item .ic{font-size:16px; color:#94a3b8;}
+.nav-item:hover{background:#f8fafc;}
+.nav-item.is-on{background:var(--pri-soft); color:#3432bf; font-weight:600;}
+.nav-item.is-on .ic{color:#5450e0;}
+.nav-count{margin-left:auto; font-size:11px; color:var(--disabled); font-weight:400;}
+.nav-new{margin-left:auto; font-size:10px; font-weight:600; padding:1px 6px; border-radius:999px; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;}
+.nav-foot{flex:none; border-top:1px solid #eef2f7; padding:12px 16px; font-size:11px; color:var(--disabled); display:flex; align-items:center; gap:6px;}
+.dot{display:inline-block; width:6px; height:6px; border-radius:50%; background:#10b981; flex:none;}
+.main{flex:1; min-width:0; display:flex; flex-direction:column;}
+.topbar{height:56px; position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:14px; padding:0 24px; background:rgba(245,247,251,.9); backdrop-filter:blur(8px);}
+.hamb{width:28px; height:28px; display:grid; place-items:center; color:#64748b; border-radius:6px;}
+.hamb:hover{background:#eef2f7;}
+.crumb{font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px;}
+.crumb b{color:var(--ink); font-weight:600;}
+.crumb .sep{color:#cbd5e1;}
+.proto-pill{font-size:10.5px; padding:2px 8px; border-radius:999px; background:#fffbeb; color:#b45309; border:1px solid #fde68a; margin-left:6px;}
+.top-right{margin-left:auto; display:flex; align-items:center; gap:12px;}
+.conn{font-size:12px; color:var(--muted); display:flex; align-items:center; gap:5px;}
+.avatar{width:28px; height:28px; border-radius:50%; background:#e0e7ff; color:#3730a3; display:grid; place-items:center; font-size:12px; font-weight:600;}
+.content{padding:10px 28px 60px; flex:1;}
+.page{max-width:1320px; margin:0 auto;}
+
+/* ---------- common ---------- */
+.page-head{display:flex; align-items:flex-start; gap:16px; margin:4px 0 14px;}
+h1{font-size:28px; line-height:1.25; margin:0; letter-spacing:-.01em; font-weight:700;}
+.sub{margin:6px 0 0; color:var(--muted); font-size:13px; line-height:1.65; max-width:820px;}
+.head-actions{margin-left:auto; display:flex; gap:8px; flex:none; padding-top:8px;}
+.btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; height:36px; padding:0 14px; border-radius:8px; border:1px solid var(--border); background:#fff; color:#334155; font-size:13.5px; font-weight:500; cursor:pointer; transition:all .13s; white-space:nowrap;}
+.btn:hover{border-color:var(--border-strong); background:#f8fafc;}
+.btn--primary{background:var(--pri); border-color:var(--pri); color:#fff; box-shadow:0 1px 2px rgba(84,80,224,.25);}
+.btn--primary:hover{background:var(--pri-dark); border-color:var(--pri-dark);}
+.btn--sm{height:32px; padding:0 11px; font-size:13px;}
+.btn--sm .ic{font-size:14px;}
+.btn--block{width:100%;}
+.btn--ghost{border-color:transparent; background:transparent; color:var(--ink2);}
+.btn--ghost:hover{background:#f1f5f9;}
+.btn--dangerGhost{color:#b91c1c; border-color:#fecaca; background:#fff;}
+.btn--dangerGhost:hover{background:#fef2f2; border-color:#fca5a5;}
+.btn[disabled]{opacity:.45; cursor:not-allowed; box-shadow:none;}
+.btn-count{font-size:11px; background:#f1f5f9; color:#64748b; border-radius:999px; padding:1px 6px; font-weight:500;}
+.btn--primary .btn-count{background:rgba(255,255,255,.2); color:#fff;}
+
+.stepper{display:flex; align-items:center; gap:8px; background:#fff; border:1px solid #e8ecf3; border-radius:12px; padding:10px 16px; margin-bottom:18px;}
+.step{display:flex; align-items:center; gap:8px; color:var(--disabled); font-size:12.5px; white-space:nowrap;}
+.step__n{width:20px; height:20px; border-radius:50%; background:#f1f5f9; color:#64748b; display:grid; place-items:center; font-size:11px; font-weight:600;}
+.step.is-on{color:#3432bf; font-weight:600;}
+.step.is-on .step__n{background:var(--pri); color:#fff;}
+.step.is-done{color:var(--ok);}
+.step.is-done .step__n{background:#d1fae5; color:#047857;}
+.step-sep{flex:1; height:1px; background:#e9eef5; min-width:16px; max-width:88px;}
+.stepper-note{margin-left:auto; font-size:11.5px; color:var(--disabled); white-space:nowrap;}
+
+.sec-head{display:flex; align-items:baseline; gap:10px; margin:18px 0 10px;}
+.sec-head h2{font-size:16px; margin:0; font-weight:650; letter-spacing:-.005em;}
+.sec-sub{font-size:12px; color:var(--disabled);}
+.card{background:#fff; border:1px solid var(--border); border-radius:12px; padding:16px 18px; margin-bottom:14px;}
+.card__hd{display:flex; align-items:baseline; gap:10px; margin-bottom:10px;}
+.card__hd h3{font-size:14.5px; margin:0; font-weight:650;}
+.card__hd .muted{font-size:12px; margin-left:auto;}
+.panel{background:#fff; border:1px solid var(--border); border-radius:12px; padding:4px 0; overflow:hidden;}
+.chip{display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap; line-height:1.6;}
+.chip--ok{background:var(--ok-soft); color:var(--ok); border:1px solid var(--ok-line);}
+.chip--bad{background:var(--bad-soft); color:var(--bad); border:1px solid var(--bad-line);}
+.chip--draft{background:#eef2ff; color:#3730a3; border:1px solid #c7d2fe;}
+.chip--soft{background:var(--pri-soft); color:#3432bf; border:1px solid var(--pri-line);}
+.chip--builtin{background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;}
+
+/* ---------- landing ---------- */
+.base-grid{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px;}
+.base-card{position:relative; background:#fff; border:1px solid var(--border); border-radius:12px; padding:14px 16px 12px; cursor:pointer; transition:all .14s; display:flex; flex-direction:column; gap:8px; outline:none;}
+.base-card:hover{border-color:#aca1ff; box-shadow:0 6px 20px rgba(84,80,224,.08); transform:translateY(-1px);}
+.base-card.is-on{border-color:var(--pri); box-shadow:0 0 0 2px rgba(84,80,224,.16), 0 8px 22px rgba(84,80,224,.12);}
+.base-card:focus-visible{box-shadow:0 0 0 3px rgba(84,80,224,.25);}
+.pick{position:absolute; top:12px; right:12px; width:20px; height:20px; border-radius:50%; border:1.5px solid var(--border-strong); background:#fff; display:grid; place-items:center; font-size:11px; color:#fff; font-weight:700;}
+.base-card.is-on .pick{background:var(--pri); border-color:var(--pri);}
+.base-top{display:flex; align-items:center; gap:10px; padding-right:22px;}
+.os-ico{width:38px; height:38px; border-radius:10px; display:grid; place-items:center; font-weight:700; font-size:15px; flex:none; letter-spacing:-.02em;}
+.os-ico.sm{width:30px; height:30px; border-radius:8px; font-size:12px;}
+.base-id{min-width:0;}
+.base-name{font-size:14.5px; font-weight:650; line-height:1.35; display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+.badge{font-size:10px; font-weight:600; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:4px; padding:0 5px;}
+.base-os{font-size:11.5px; color:var(--disabled); margin-top:2px;}
+.base-desc{font-size:12.5px; color:var(--ink2); margin:0; line-height:1.55; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:38px;}
+.pre-line{display:flex; align-items:center; gap:5px; flex-wrap:wrap; font-size:11px;}
+.pre-label{color:var(--disabled); flex:none;}
+.pre-chip{display:inline-flex; align-items:center; padding:1px 7px; border-radius:5px; background:#f8fafc; border:1px solid #eef2f7; color:#475569; font-size:11px; line-height:1.6; white-space:nowrap;}
+.base-foot{display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); margin-top:auto; padding-top:6px; border-top:1px dashed #eef2f7;}
+.dotsep{color:#cbd5e1;}
+.base-pick-hint{color:#a5a0ff; font-weight:600; visibility:hidden;}
+.base-card:hover .base-pick-hint, .base-card.is-on .base-pick-hint{visibility:visible;}
+.base-card.is-on .base-pick-hint{color:var(--pri);}
+
+.more-grid{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; margin-top:12px;}
+.mini-card{display:flex; align-items:center; gap:10px; text-align:left; background:#fff; border:1px dashed #cfd8e3; border-radius:10px; padding:10px 12px; transition:all .13s; min-width:0;}
+.mini-card:hover{border-color:#aca1ff; background:#fdfcff;}
+.mini-card.is-disabled:hover{border-color:#cbd5e1; background:#fbfcfe;}
+.mini-ico{width:30px; height:30px; border-radius:8px; display:grid; place-items:center; font-size:16px; flex:none;}
+.mini-ico.win{background:#eff6ff; color:#2563eb;}
+.mini-ico.my{background:#ecfdf5; color:#047857;}
+.mini-ico.req{background:#fef3c7; color:#b45309;}
+.mini-txt{min-width:0; display:flex; flex-direction:column;}
+.mini-txt b{font-size:12.5px; font-weight:600; line-height:1.4; display:flex; gap:6px; align-items:center; flex-wrap:wrap;}
+.mini-txt small{font-size:11px; color:var(--disabled); line-height:1.45; margin-top:1px;}
+.mini-badge{font-size:10px; font-weight:600; border-radius:4px; padding:0 5px; background:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;}
+.mini-badge--ok{background:#ecfdf5; color:#047857; border-color:#a7f3d0;}
+
+.combo-grid{display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px;}
+.combo{background:#fff; border:1px solid var(--border); border-radius:12px; padding:12px 16px; transition:all .14s;}
+.combo:hover{border-color:#aca1ff; box-shadow:0 6px 20px rgba(84,80,224,.07);}
+.combo-top{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;}
+.combo-size{font-size:11px; color:var(--disabled); white-space:nowrap;}
+.combo-title{font-size:14.5px; font-weight:650;}
+.combo-desc{font-size:12px; color:var(--muted); margin:2px 0 8px; line-height:1.5;}
+.combo-chips{display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px;}
+.combo-foot{display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11.5px;}
+.act-link{color:#4f46e5; font-size:12.5px; font-weight:500; cursor:pointer; white-space:nowrap;}
+.act-link:hover{text-decoration:underline;}
+.landing-foot{margin-top:16px; display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); background:#f8fafc; border:1px solid #eef2f7; border-radius:10px; padding:9px 12px; line-height:1.55;}
+.landing-foot .ic{font-size:14px; color:#94a3b8;}
+
+.dock{position:sticky; bottom:16px; z-index:15; margin-top:18px; display:flex; align-items:center; gap:12px; background:#fff; border:1px solid var(--pri-line); border-radius:14px; padding:10px 14px; box-shadow:0 10px 30px rgba(30,30,80,.14);}
+.dock-ico{width:30px; height:30px; border-radius:8px; display:grid; place-items:center; font-weight:700; font-size:12px; flex:none;}
+.dock-info{display:flex; flex-direction:column; line-height:1.35; min-width:0;}
+.dock-info small{font-size:10.5px; color:var(--disabled);}
+.dock-info b{font-size:13.5px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.dock .btn{margin-left:auto; flex:none;}
+
+/* ---------- components ---------- */
+.base-picked{display:flex; align-items:center; gap:10px; background:#fff; border:1px solid var(--border); border-radius:10px; padding:9px 12px; margin-bottom:14px;}
+.base-picked .bp-main{min-width:0; display:flex; flex-direction:column; line-height:1.4;}
+.base-picked b{font-size:13.5px; font-weight:650;}
+.base-picked small{font-size:11.5px; color:var(--muted);}
+.base-picked .btn{margin-left:auto;}
+.wizard-cols{display:grid; grid-template-columns:minmax(0,1fr) 328px; gap:16px; align-items:start;}
+.wizard-main{min-width:0;}
+.comp-toolbar{display:flex; flex-direction:column; gap:9px; margin-bottom:11px;}
+.search{display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--border); border-radius:8px; padding:0 10px; height:36px; width:320px; max-width:100%;}
+.search .ic{font-size:15px; color:#94a3b8;}
+.search input{border:none; outline:none; flex:1; font-size:13px; background:transparent; color:var(--ink);}
+.search input::placeholder{color:var(--disabled);}
+.cats{display:flex; flex-wrap:wrap; gap:6px;}
+.cat{font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); background:#fff; color:var(--ink2); display:inline-flex; align-items:center; gap:4px;}
+.cat:hover{border-color:var(--border-strong);}
+.cat.is-on{background:var(--pri); border-color:var(--pri); color:#fff;}
+.cat .n{font-size:10.5px; opacity:.65;}
+.comp-grid{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px;}
+.comp{display:flex; align-items:flex-start; gap:9px; text-align:left; background:#fff; border:1px solid var(--border); border-radius:10px; padding:10px 11px; cursor:pointer; transition:all .12s; position:relative;}
+.comp:hover{border-color:#aca1ff; box-shadow:0 4px 14px rgba(84,80,224,.06);}
+.comp.is-on{border-color:var(--pri); background:#fbfaff; box-shadow:0 0 0 1px var(--pri) inset;}
+.comp.is-builtin{background:#fbfcfe; cursor:default; border-style:dashed;}
+.comp.is-builtin:hover{box-shadow:none; border-color:var(--border);}
+.comp__check{width:17px; height:17px; border-radius:5px; border:1.5px solid var(--border-strong); display:grid; place-items:center; font-size:11px; color:#fff; font-weight:700; flex:none; margin-top:2px; background:#fff;}
+.comp.is-on .comp__check{background:var(--pri); border-color:var(--pri);}
+.comp.is-builtin .comp__check{background:#e2e8f0; border-color:#cbd5e1; color:#64748b;}
+.comp__ico{width:36px; height:36px; border-radius:9px; display:grid; place-items:center; font-weight:700; font-size:12.5px; flex:none; letter-spacing:-.02em;}
+.comp__ico.sm{width:28px; height:28px; border-radius:7px; font-size:11px;}
+.comp__body{min-width:0; flex:1; display:flex; flex-direction:column; gap:1px;}
+.comp__top{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+.comp__top b{font-size:13px; font-weight:650; line-height:1.4;}
+.ver{font-size:10px; color:#64748b; background:#f1f5f9; border-radius:4px; padding:0 5px; font-family:var(--mono);}
+.comp__desc{font-size:11.5px; color:var(--muted); line-height:1.45; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden;}
+.comp__meta{font-size:11px; color:var(--disabled);}
+.comp .chip--builtin{position:absolute; top:9px; right:9px;}
+
+.summary{position:sticky; top:68px; background:#fff; border:1px solid var(--border); border-radius:12px; padding:14px 16px; box-shadow:0 4px 18px rgba(15,23,42,.04);}
+.summary__hd{display:flex; align-items:center; justify-content:space-between; font-size:13.5px; font-weight:650; margin-bottom:10px;}
+.summary__base{display:flex; align-items:center; gap:8px; background:#f8fafc; border:1px solid #eef2f7; border-radius:8px; padding:7px 9px; margin-bottom:8px;}
+.summary__base .sb-main{min-width:0; line-height:1.35;}
+.summary__base b{font-size:12.5px; display:block; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.summary__base small{font-size:10.5px; color:var(--muted);}
+.summary__list{display:flex; flex-direction:column; gap:2px; margin:6px 0 8px; max-height:270px; overflow:auto;}
+.sitem{display:flex; align-items:center; gap:7px; padding:5px 2px; font-size:12px;}
+.sitem__ico{width:22px; height:22px; border-radius:6px; display:grid; place-items:center; font-size:9.5px; font-weight:700; flex:none;}
+.sitem__name{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.sitem__name i{font-style:normal; color:var(--disabled); font-size:10.5px; font-family:var(--mono);}
+.sitem__size{font-size:10.5px; color:var(--disabled); font-family:var(--mono); flex:none;}
+.sitem__x{width:18px; height:18px; border-radius:5px; color:var(--disabled); font-size:13px; line-height:1; flex:none; display:grid; place-items:center;}
+.sitem__x:hover{background:#fef2f2; color:#b91c1c;}
+.summary__empty{font-size:12px; color:var(--disabled); padding:8px 2px 10px;}
+.calc-row{display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--muted); padding:2.5px 0;}
+.calc-row span:last-child{color:var(--ink); font-weight:500;}
+.calc-row--total{border-top:1px dashed #eef2f7; margin-top:4px; padding-top:6px;}
+.calc-row--total span:last-child{font-weight:700; font-size:13px;}
+.summary__calc{border-top:1px solid #eef2f7; margin-top:6px; padding-top:8px;}
+.summary__note{display:flex; gap:6px; align-items:flex-start; font-size:11px; color:var(--muted); background:#f8fafc; border-radius:8px; padding:7px 8px; margin:8px 0 10px; line-height:1.5;}
+.summary__note .ic{font-size:13px; color:#94a3b8; margin-top:1px;}
+.summary .btn{margin-bottom:6px;}
+.ok-text{color:var(--ok) !important; font-weight:600;}
+
+/* ---------- confirm ---------- */
+.confirm-cols{display:grid; grid-template-columns:minmax(0,1fr) 328px; gap:16px; align-items:start;}
+.crow{display:flex; align-items:center; gap:9px; padding:8px 0; border-bottom:1px solid #f1f5f9;}
+.crow:last-of-type{border-bottom:none;}
+.crow__main{flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.4;}
+.crow__main b{font-size:12.5px; font-weight:600;}
+.crow__main small{font-size:11px; color:var(--disabled); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.crow__size{flex:none; color:var(--muted); font-size:11.5px;}
+.mini-select{height:28px; border:1px solid var(--border); border-radius:6px; background:#fff; font-size:11.5px; color:var(--ink2); padding:0 4px; flex:none; outline:none;}
+.mini-select:focus{border-color:#aca1ff;}
+.crow--total{border-top:1px solid #eef2f7; border-bottom:none; margin-top:2px; padding-top:10px; justify-content:flex-end; gap:10px; font-size:12.5px;}
+.crow--total b{font-size:13.5px;}
+.crow--base .chip{margin-left:auto;}
+.form-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+.field{display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--ink2); margin-bottom:10px;}
+.field > span:first-child{font-weight:500;}
+.field input, .field textarea{border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:13px; outline:none; background:#fff; width:100%; resize:vertical;}
+.field input:focus, .field textarea:focus{border-color:#aca1ff; box-shadow:0 0 0 3px rgba(172,161,255,.18);}
+.input-prefix{display:flex; align-items:stretch; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:#fff;}
+.input-prefix:focus-within{border-color:#aca1ff; box-shadow:0 0 0 3px rgba(172,161,255,.18);}
+.input-prefix i{font-style:normal; background:#f8fafc; border-right:1px solid var(--border); padding:7px 9px; color:var(--muted); font-size:12.5px; display:flex; align-items:center; white-space:nowrap; flex:none;}
+.input-prefix input{border:none !important; box-shadow:none !important; border-radius:0 !important; padding-left:8px;}
+.form-hint{display:flex; gap:6px; align-items:flex-start; font-size:11.5px; color:var(--muted); line-height:1.55; background:#f8fafc; border-radius:8px; padding:8px 10px;}
+.form-hint .ic{font-size:14px; color:#94a3b8; margin-top:1px;}
+
+/* ---------- building ---------- */
+.building-wrap{display:grid; grid-template-columns:minmax(0,1fr) 328px; gap:16px; align-items:start;}
+.build-progress{margin-bottom:14px;}
+.bp-top{display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px;}
+.bp-label{font-size:13px; font-weight:600;}
+.bp-pct{font-size:22px; font-weight:700; letter-spacing:-.02em; color:#3432bf;}
+.progress{height:8px; border-radius:999px; background:#eef2ff; overflow:hidden;}
+.progress span{display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#7d72f2,#5450e0); transition:width .25s linear;}
+.bp-meta{display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:11.5px; color:var(--muted); margin-top:8px;}
+.bp-meta .spin{display:inline-block; margin-right:4px; vertical-align:-2px; color:#5450e0;}
+.spin svg{animation:ucspin 1s linear infinite;}
+@keyframes ucspin{to{transform:rotate(360deg);}}
+.bsteps-card{padding-bottom:10px;}
+.bstep{display:flex; align-items:center; gap:10px; padding:8px 2px; border-bottom:1px solid #f5f7fa;}
+.bstep:last-child{border-bottom:none;}
+.bdot{width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:11px; flex:none; background:#f1f5f9; color:#94a3b8; font-weight:700;}
+.bstep.is-done .bdot{background:#d1fae5; color:#047857;}
+.bstep.is-running .bdot{background:#eef2ff; color:#5450e0; box-shadow:0 0 0 3px rgba(84,80,224,.12);}
+.bstep.is-running .bdot svg{animation:ucspin 1s linear infinite;}
+.bstep__main{flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.4;}
+.bstep__main b{font-size:12.5px; font-weight:550; color:var(--ink);}
+.bstep.is-pending .bstep__main b{color:var(--disabled); font-weight:500;}
+.bstep__main small{font-size:11px; color:var(--disabled);}
+.bstep.is-running .bstep__main b{color:#3432bf; font-weight:650;}
+.bstep__dur{font-size:11px; color:var(--disabled); font-family:var(--mono); flex:none;}
+
+/* ---------- done ---------- */
+.done-wrap{max-width:860px; margin:18px auto 0; text-align:center;}
+.done-badge{width:54px; height:54px; border-radius:50%; background:#d1fae5; color:#047857; display:grid; place-items:center; font-size:24px; margin:6px auto 12px; box-shadow:0 0 0 8px #f0fdf9;}
+.done-wrap h1{margin:0 0 6px;}
+.done-wrap .sub{margin:0 auto 18px;}
+.result{text-align:left; padding:16px 20px;}
+.result-hd{display:flex; align-items:center; justify-content:space-between; gap:14px; padding-bottom:10px; border-bottom:1px solid #eef2f7;}
+.result-name{font-size:18px; font-weight:700; display:flex; align-items:center; gap:8px;}
+.result-sub{font-size:12px; color:var(--muted); margin-top:2px;}
+.result-size{text-align:right; flex:none;}
+.result-size b{display:block; font-size:20px; font-weight:700; letter-spacing:-.02em;}
+.result-size small{font-size:11px; color:var(--disabled);}
+.result-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 20px; padding:12px 0 4px; font-size:12px;}
+.result-grid small{display:block; color:var(--disabled); font-size:11px;}
+.result-grid b{font-size:12.5px; font-weight:550;}
+.result-grid .digest{font-size:11px; word-break:break-all; color:var(--ink2);}
+.result-comps{display:flex; flex-wrap:wrap; gap:5px; padding-top:8px;}
+.nextflow{display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin:14px 0 16px;}
+.nx{display:flex; align-items:center; gap:7px; background:#fff; border:1px solid var(--border); border-radius:10px; padding:7px 11px; text-align:left;}
+.nx i{font-style:normal; width:20px; height:20px; border-radius:50%; background:var(--pri-soft); color:#3432bf; display:grid; place-items:center; font-size:11px; font-weight:700; flex:none;}
+.nx b{display:block; font-size:12px; font-weight:600; line-height:1.3;}
+.nx small{display:block; font-size:10.5px; color:var(--disabled); line-height:1.35;}
+.nx-arrow{color:#cbd5e1; font-size:13px;}
+.done-actions{display:flex; justify-content:center; gap:8px;}
+
+/* ---------- tasks ---------- */
+.task-tabs{display:flex; gap:6px; margin-bottom:12px;}
+.tab{font-size:12.5px; padding:5px 12px; border-radius:999px; border:1px solid var(--border); background:#fff; color:var(--ink2); display:inline-flex; align-items:center; gap:5px;}
+.tab.is-on{background:var(--ink); color:#fff; border-color:var(--ink);}
+.tab .n{font-size:10.5px; opacity:.7;}
+.table{width:100%; border-collapse:collapse; font-size:12.5px;}
+.table th{text-align:left; font-size:11px; font-weight:600; color:var(--disabled); letter-spacing:.02em; padding:10px 14px; background:#fbfcfe; border-bottom:1px solid #eef2f7; white-space:nowrap;}
+.table td{padding:11px 14px; border-bottom:1px solid #f3f6fa; vertical-align:top;}
+.table tr:last-child td{border-bottom:none;}
+.table tbody tr:hover{background:#fbfcff;}
+.task-name{font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+.task-kind{font-size:10px; font-weight:600; border-radius:4px; padding:0 5px; background:#eef2ff; color:#3730a3; border:1px solid #e0e7ff;}
+.task-kind--expert{background:#f8fafc; color:#64748b; border-color:#e2e8f0;}
+.task-sub{font-size:11px; color:var(--disabled); margin-top:2px; line-height:1.45;}
+.task-err{display:flex; align-items:flex-start; gap:4px; font-size:11px; color:var(--bad); margin-top:3px; line-height:1.45;}
+.task-err .ic{font-size:12px; margin-top:2px;}
+.act{white-space:nowrap;}
+.act-links{display:inline-flex; gap:10px;}
+.empty{padding:34px 16px; text-align:center; color:var(--disabled); font-size:12.5px;}
+.empty-panel{background:#fff; border:1px dashed #cfd8e3; border-radius:12px; padding:40px 20px; text-align:center; color:var(--muted);}
+.empty-panel b{display:block; font-size:14px; color:var(--ink2); margin-bottom:4px;}
+.empty-panel .btn{margin-top:12px;}
+
+/* ---------- toast ---------- */
+.toast{position:fixed; left:50%; bottom:34px; transform:translate(-50%, 12px); background:#1e293b; color:#fff; font-size:12.5px; padding:9px 16px; border-radius:999px; box-shadow:0 10px 30px rgba(15,23,42,.25); opacity:0; pointer-events:none; transition:all .22s; z-index:99; max-width:80vw;}
+.toast.is-on{opacity:1; transform:translate(-50%, 0);}
+
+@media (max-width: 1180px){
+  .base-grid{grid-template-columns:repeat(2, minmax(0,1fr));}
+  .more-grid, .combo-grid{grid-template-columns:1fr;}
+  .wizard-cols, .confirm-cols, .building-wrap{grid-template-columns:1fr;}
+  .summary{position:static;}
+  .comp-grid{grid-template-columns:1fr;}
+}
+@media (max-width: 860px){
+  .side{display:none;}
+  .base-grid{grid-template-columns:1fr;}
+  .content{padding:10px 16px 60px;}
+  .head-actions{display:none;}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="brand-logo">U</div>
+      <div>
+        <div class="brand-name">UniCore</div>
+        <div class="brand-sub">容器资源中心 · 管理控制台</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="nav-foot"><span class="dot"></span> 单机模式 · 直连 Agent · v0.1.0</div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="hamb" aria-label="折叠侧栏" onclick="Proto.toast('原型演示：侧栏折叠沿用现有控制台。')">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
+      </button>
+      <div class="crumb">UniCore <span class="sep">/</span> <b id="crumb">镜像工坊</b><span class="proto-pill">产品原型 · 数据为演示</span></div>
+      <div class="top-right">
+        <span class="conn"><span class="dot"></span> 已连接</span>
+        <button class="btn btn--primary btn--sm" onclick="Proto.toast('原型演示：新建会话沿用现有控制台。')">＋ 新建会话</button>
+        <span class="avatar">管</span>
+      </div>
+    </header>
+    <div class="content"><div id="view" class="page"></div></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="proto-icons.js"></script>
+<script>
+(function () {
+  'use strict';
+  const I = window.PROTO_ICONS || {};
+  const ic = (n, cls) => `<span class="ic ${cls || ''}">${I[n] || ''}</span>`;
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /* ===================== 数据（基于 22.244 当前真实镜像资产） ===================== */
+  const BASES = [
+    { id: 'ubuntu', name: 'Ubuntu 22.04 基础环境', os: 'Ubuntu 22.04.5 LTS', kind: '命令行 / 无界面', ver: 'v22.04', size: 0.03,
+      color: '#e95420', soft: '#fff1eb', mono: 'U', badge: '最常用',
+      desc: '纯 Ubuntu 基础镜像，适用于命令行与无界面任务；最轻的定制底座。',
+      pre: ['基础系统'], builtin: [] },
+    { id: 'ubuntu-desktop', name: 'Ubuntu 22.04 桌面', os: 'Ubuntu 22.04', kind: 'KasmVNC 桌面', ver: 'v22.04-v1', size: 1.38,
+      color: '#e95420', soft: '#fff1eb', mono: 'U',
+      desc: '带 KasmVNC 图形桌面的 Ubuntu 22.04，适合办公与图形化教学。',
+      pre: ['KasmVNC 桌面', 'VS Code', '迅雷', '百度网盘'], builtin: ['vscode', 'thunder', 'baidunetdisk'] },
+    { id: 'ros2-mujoco', name: 'Ubuntu + ROS 2 + MuJoCo', os: 'Ubuntu 22.04', kind: 'KasmVNC 桌面', ver: 'vhumble-3.17.0-v1', size: 2.97,
+      color: '#0ea5e9', soft: '#e8f6fe', mono: 'R',
+      desc: 'ROS 2 Humble + MuJoCo 3.17 仿真实训桌面，默认打开双关节机械臂。',
+      pre: ['KasmVNC 桌面', 'ROS 2 Humble', 'MuJoCo 3.17', 'VS Code', '迅雷', '百度网盘'], builtin: ['vscode', 'thunder', 'baidunetdisk'] },
+    { id: 'ros2-gazebo', name: 'Ubuntu + ROS 2 + Gazebo', os: 'Ubuntu 22.04', kind: 'KasmVNC 桌面', ver: 'vhumble-course-classic', size: 2.97,
+      color: '#0ea5e9', soft: '#e8f6fe', mono: 'G',
+      desc: 'ROS 2 Humble + Gazebo Classic 仿真桌面（另有 Harmonic 版本可选）。',
+      pre: ['KasmVNC 桌面', 'ROS 2 Humble', 'Gazebo Classic', 'VS Code', '迅雷', '百度网盘'], builtin: ['vscode', 'thunder', 'baidunetdisk'] },
+    { id: 'code-server', name: 'code-server Web IDE', os: 'Debian 13', kind: '网页 IDE 入口', ver: 'v4.151.0', size: 0.38,
+      color: '#6d6af0', soft: '#efeeff', mono: 'C',
+      desc: '浏览器里的 VS Code 开发环境（code-server 4.151.0），无需桌面。',
+      pre: ['code-server 4.151.0'], builtin: [] },
+    { id: 'alpine', name: 'Alpine 3.24 轻量环境', os: 'Alpine Linux 3.24', kind: '命令行 / 无界面', ver: 'vsmoke-1', size: 0.004,
+      color: '#64748b', soft: '#eef2f6', mono: 'A',
+      desc: '极小的命令行基础镜像，适合脚本与轻量任务；暂不适配桌面类组件。',
+      pre: ['BusyBox 1.37'], builtin: [], compat: false }
+  ];
+  const HELLO = { id: 'hello-world', name: 'hello-world', os: '你已发布的镜像', kind: '我的镜像', ver: 'v1.0.0', size: 0.013,
+    color: '#047857', soft: '#ecfdf5', mono: 'H', desc: '你刚刚构建并发布的 Hello World 镜像。', pre: ['Hello World'], builtin: [] };
+
+  const COMPONENTS = [
+    { id: 'vscode', name: 'VS Code', cat: 'dev', mono: 'VS', color: '#0958d9', bg: '#e6f0ff', ver: '1.97', versions: ['1.97', '1.96'], size: 0.38,
+      desc: '代码编辑器 · 中文界面 + 常用插件', keywords: 'vscode 编辑器 code' },
+    { id: 'python', name: 'Python', cat: 'dev', mono: 'Py', color: '#b45309', bg: '#fef3c7', ver: '3.11', versions: ['3.11', '3.10'], size: 0.15,
+      desc: 'Python 3.11 + pip + venv', keywords: 'python pip' },
+    { id: 'node', name: 'Node.js', cat: 'dev', mono: 'JS', color: '#3f6212', bg: '#ecfccb', ver: '20 LTS', versions: ['20 LTS', '22 LTS'], size: 0.12,
+      desc: 'Node.js 20 LTS + npm / pnpm', keywords: 'node npm javascript' },
+    { id: 'git', name: 'Git', cat: 'dev', mono: 'Git', color: '#b91c1c', bg: '#fee2e2', ver: '2.43', versions: ['2.43'], size: 0.045,
+      desc: 'Git + 常用全局配置', keywords: 'git 版本控制' },
+    { id: 'jupyter', name: 'JupyterLab', cat: 'ai', mono: 'Jp', color: '#c2410c', bg: '#ffedd5', ver: '4.2', versions: ['4.2', '4.1'], size: 0.62,
+      desc: 'JupyterLab + numpy / pandas', keywords: 'jupyter notebook 数据科学' },
+    { id: 'pytorch', name: 'PyTorch (CPU)', cat: 'ai', mono: 'PT', color: '#b91c1c', bg: '#fee2e2', ver: '2.5 CPU', versions: ['2.5 CPU', '2.4 CPU'], size: 1.9,
+      desc: 'PyTorch 2.5 CPU 版，适合深度学习入门', keywords: 'pytorch torch ai 深度学习' },
+    { id: 'chrome', name: 'Google Chrome', cat: 'office', mono: 'Ch', color: '#1d4ed8', bg: '#dbeafe', ver: '131', versions: ['131', '130'], size: 0.31,
+      desc: 'Chrome 稳定版，适合在线教学平台', keywords: 'chrome 浏览器' },
+    { id: 'chromium', name: 'Chromium', cat: 'office', mono: 'Cr', color: '#0e7490', bg: '#cffafe', ver: '131', versions: ['131'], size: 0.28,
+      desc: 'Chromium 开源版（与 Chrome 二选一）', keywords: 'chromium 浏览器' },
+    { id: 'wps', name: 'WPS Office', cat: 'office', mono: 'W', color: '#dc2626', bg: '#fee2e2', ver: '12.1', versions: ['12.1'], size: 0.52,
+      desc: 'WPS 文字 / 表格 / 演示（中文）', keywords: 'wps office 文档' },
+    { id: 'thunder', name: '迅雷', cat: 'office', mono: 'XL', color: '#1d4ed8', bg: '#dbeafe', ver: '11.4', versions: ['11.4'], size: 0.09,
+      desc: '迅雷下载（桌面版）', keywords: '迅雷 下载 thunder' },
+    { id: 'baidunetdisk', name: '百度网盘', cat: 'office', mono: 'BD', color: '#2563eb', bg: '#e0e7ff', ver: '8.3', versions: ['8.3'], size: 0.18,
+      desc: '百度网盘客户端', keywords: '百度网盘 网盘 baidu' },
+    { id: 'chinese-fonts', name: '中文字体', cat: 'chinese', mono: '字', color: '#7c3aed', bg: '#ede9fe', ver: '1.0', versions: ['1.0'], size: 0.18,
+      desc: '思源黑体 / 宋体 + 字体缓存', keywords: '字体 中文 font' },
+    { id: 'fcitx5', name: '中文输入法', cat: 'chinese', mono: '中', color: '#0f766e', bg: '#ccfbf1', ver: '5.1', versions: ['5.1'], size: 0.06,
+      desc: 'fcitx5 + 拼音，开机自启', keywords: '输入法 拼音 fcitx' },
+    { id: 'xrdp', name: 'xrdp 远程桌面', cat: 'remote', mono: 'RD', color: '#475569', bg: '#e2e8f0', ver: '0.10', versions: ['0.10'], size: 0.035,
+      desc: 'RDP 服务（3389），用系统远程桌面连接', keywords: 'rdp 远程桌面 xrdp' },
+    { id: 'ffmpeg', name: 'FFmpeg', cat: 'tools', mono: 'FF', color: '#334155', bg: '#e2e8f0', ver: '7.1', versions: ['7.1'], size: 0.11,
+      desc: '音视频转码与处理', keywords: 'ffmpeg 视频' }
+  ];
+  const CATS = [
+    { k: 'all', l: '全部' }, { k: 'dev', l: '开发工具' }, { k: 'ai', l: '数据与 AI' },
+    { k: 'office', l: '浏览器与办公' }, { k: 'chinese', l: '中文环境' }, { k: 'remote', l: '远程访问' }, { k: 'tools', l: '常用工具' }
+  ];
+  const DEPS = { jupyter: ['python'], pytorch: ['python'], fcitx5: ['chinese-fonts'] };
+  const CONFLICTS = { chrome: ['chromium'], chromium: ['chrome'] };
+  const COMBOS = [
+    { key: 'programming', name: '编程教学版', desc: 'Python 开发 + 代码编辑 + Node 运行时', base: 'ubuntu', tag: '最受欢迎', minutes: '约 2 分钟',
+      comps: { vscode: '1.97', python: '3.11', node: '20 LTS', git: '2.43' } },
+    { key: 'office', name: '办公桌面版', desc: '中文办公：WPS、浏览器与中文输入法', base: 'ubuntu-desktop', tag: '开箱即用', minutes: '约 3 分钟',
+      comps: { chrome: '131', wps: '12.1', fcitx5: '5.1', 'chinese-fonts': '1.0' } },
+    { key: 'data', name: '数据科学版', desc: 'Python + JupyterLab + PyTorch (CPU)', base: 'ubuntu', tag: 'AI 实验', minutes: '约 5 分钟',
+      comps: { python: '3.11', jupyter: '4.2', pytorch: '2.5 CPU', git: '2.43' } }
+  ];
+
+  const state = {
+    screen: 'base',
+    baseId: null,
+    selected: {},
+    cat: 'all',
+    q: '',
+    name: '我的教学镜像',
+    version: '1.0.0',
+    repo: 'custom/my-teaching-image',
+    desc: 'Python + Jupyter + VS Code + 中文输入法的教学环境',
+    taskFilter: 'all',
+    build: null,
+    lastBuild: null,
+    tasks: [
+      { id: 't-hello', name: 'helloworld', kind: 'dockerfile', base: 'Ubuntu 22.04 基础环境', status: 'succeeded', size: '13 MB', duration: '6 秒', time: '今天 13:43', comps: [] },
+      { id: 't-office', name: '办公桌面 · 试用', kind: 'recipe', base: 'Ubuntu 22.04 桌面', status: 'failed', size: '—', duration: '2 分 10 秒', time: '今天 11:20', comps: ['wps', 'chrome', 'fcitx5', 'chinese-fonts'], error: '组件「WPS Office」安装失败：缺少依赖 libxkbcommon-x11-0（已自动重试 2 次）' },
+      { id: 't-prog', name: '编程教学版', kind: 'recipe', base: 'Ubuntu 22.04 基础环境', status: 'succeeded', size: '0.73 GB', duration: '1 分 48 秒', time: '昨天 17:02', comps: ['vscode', 'python', 'node', 'git'] }
+    ]
+  };
+
+  /* ===================== helpers ===================== */
+  const baseById = (id) => BASES.concat([HELLO]).find((b) => b.id === id);
+  const compById = (id) => COMPONENTS.find((c) => c.id === id);
+  const fmtSize = (gb) => (gb <= 0 ? '0 MB' : gb < 1 ? Math.round(gb * 1000) + ' MB' : gb.toFixed(2) + ' GB');
+  const fmtEta = (n) => { const s = 30 + n * 20; const m = Math.floor(s / 60); const r = s % 60; return r ? m + ' 分 ' + r + ' 秒' : m + ' 分钟'; };
+  const selectedItems = () => Object.keys(state.selected).map((id) => ({ c: compById(id), ver: state.selected[id] })).filter((x) => x.c).sort((a, b) => COMPONENTS.indexOf(a.c) - COMPONENTS.indexOf(b.c));
+  const totalSize = () => { const b = baseById(state.baseId); const add = selectedItems().reduce((s, x) => s + x.c.size, 0); return { base: b ? b.size : 0, add, total: (b ? b.size : 0) + add }; };
+  const curBase = () => baseById(state.baseId);
+  const randomHex = (n) => { let s = ''; const a = new Uint8Array(n / 2); crypto.getRandomValues(a); for (const x of a) s += x.toString(16).padStart(2, '0'); return s; };
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('is-on'), 2400);
+  }
+
+  const NAV = [
+    { group: '工作台', items: [{ id: 'overview', label: '总览', icon: 'AppstoreOutlined' }] },
+    { group: '运行', items: [{ id: 'instances', label: '实例', icon: 'CloudServerOutlined' }] },
+    { group: '环境', items: [
+      { id: 'templates', label: '模板', icon: 'ContainerOutlined', count: 7 },
+      { id: 'images', label: '镜像', icon: 'PictureOutlined', count: 8 },
+      { id: 'workshop', label: '镜像工坊', icon: 'BuildOutlined', isNew: true },
+      { id: 'registries', label: '镜像仓库', icon: 'DatabaseOutlined' },
+      { id: 'profiles', label: '资源规格', icon: 'SlidersOutlined' }
+    ] },
+    { group: '平台', items: [{ id: 'nodes', label: '节点', icon: 'ClusterOutlined' }, { id: 'events', label: '审计', icon: 'FieldTimeOutlined' }] },
+    { group: '帮助', items: [{ id: 'docs', label: '使用手册', icon: 'BookOutlined' }] }
+  ];
+
+  function navHtml() {
+    return NAV.map((g) => `<div class="nav-group">${g.group}</div>` + g.items.map((it) =>
+      `<button class="nav-item ${it.id === 'workshop' ? 'is-on' : ''}" onclick="Proto.nav('${it.id}')">${ic(it.icon)}<span>${it.label}</span>${it.count != null ? `<span class="nav-count">${it.count}</span>` : ''}${it.isNew ? '<span class="nav-new">新</span>' : ''}</button>`
+    ).join('')).join('');
+  }
+
+  function stepper(active) {
+    const names = ['选基础镜像', '勾选软件', '确认并构建', '完成'];
+    return '<div class="stepper">' + names.map((n, i) => {
+      const idx = i + 1;
+      const cls = idx < active ? 'is-done' : idx === active ? 'is-on' : '';
+      return `<div class="step ${cls}"><span class="step__n">${idx < active ? '✓' : idx}</span><span>${n}</span></div>` + (i < 3 ? '<span class="step-sep"></span>' : '');
+    }).join('') + `<span class="stepper-note">第 ${active} / 4 步</span></div>`;
+  }
+
+  /* ===================== 1 · 选基础镜像 ===================== */
+  function baseCard(b, on) {
+    return `<div class="base-card ${on ? 'is-on' : ''}" data-base="${b.id}" role="button" tabindex="0" onclick="Proto.selectBase('${b.id}')" onkeydown="if(event.key==='Enter'){Proto.selectBase('${b.id}')}">
+      <span class="pick">${on ? '✓' : ''}</span>
+      <div class="base-top">
+        <span class="os-ico" style="color:${b.color};background:${b.soft}">${esc(b.mono)}</span>
+        <div class="base-id">
+          <div class="base-name">${esc(b.name)}${b.badge ? ` <span class="badge">${b.badge}</span>` : ''}</div>
+          <div class="base-os">${esc(b.os)} · ${esc(b.kind)}</div>
+        </div>
+      </div>
+      <p class="base-desc">${esc(b.desc)}</p>
+      <div class="pre-line"><span class="pre-label">预装</span>${b.pre.slice(0, 4).map((p) => `<span class="pre-chip">${esc(p)}</span>`).join('')}${b.pre.length > 4 ? `<span class="pre-chip">+${b.pre.length - 4}</span>` : ''}</div>
+      <div class="base-foot"><span class="mono">${esc(b.ver)}</span><span class="dotsep">·</span><span>${fmtSize(b.size)}</span><span class="spacer"></span><span class="base-pick-hint">${on ? '已选择' : '选它'} →</span></div>
+    </div>`;
+  }
+
+  function comboTotal(c) { const b = baseById(c.base); return b.size + Object.keys(c.comps).reduce((s, id) => s + compById(id).size, 0); }
+  function comboCard(c) {
+    const b = baseById(c.base);
+    return `<div class="combo">
+      <div class="combo-top"><span class="chip chip--soft">${c.tag}</span><span class="combo-size">${fmtSize(comboTotal(c))} · ${c.minutes}</span></div>
+      <div class="combo-title">${c.name}</div>
+      <div class="combo-desc">${c.desc}</div>
+      <div class="combo-chips">${Object.keys(c.comps).map((id) => `<span class="pre-chip">${compById(id).name}</span>`).join('')}</div>
+      <div class="combo-foot"><span class="muted">底座：${b.name}</span><button class="act-link" type="button" onclick="Proto.applyCombo('${c.key}')">用这个组合 →</button></div>
+    </div>`;
+  }
+
+  function viewBase() {
+    const sel = state.baseId;
+    const b = sel ? baseById(sel) : null;
+    return `
+    <div class="page-head">
+      <div>
+        <h1>镜像工坊</h1>
+        <p class="sub">不用写 Dockerfile —— 选一个平台预置的基础镜像，勾选要装的软件，几步得到一个可发布的环境镜像。</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn btn--sm" type="button" onclick="Proto.go('tasks')">${ic('FieldTimeOutlined')} 构建任务 <span class="btn-count">${state.tasks.length}</span></button>
+        <button class="btn btn--sm" type="button" onclick="Proto.expert()">${ic('ApiOutlined')} 专家模式 Dockerfile</button>
+      </div>
+    </div>
+    ${stepper(1)}
+    <div class="sec-head"><h2>选择基础镜像</h2><span class="sec-sub">平台预置 · 已发布 · 已预热到节点</span></div>
+    <div class="base-grid">
+      ${BASES.map((x) => baseCard(x, sel === x.id)).join('')}
+    </div>
+    <div class="more-grid">
+      <button class="mini-card is-disabled" type="button" onclick="Proto.winInfo()">
+        <span class="mini-ico win">${ic('WindowsOutlined')}</span>
+        <span class="mini-txt"><b>Windows 11 桌面 <span class="mini-badge">规划中</span></b><small>以 Windows 虚拟机提供（需 VM 运行时），不支持容器层定制</small></span>
+      </button>
+      <button class="mini-card" type="button" onclick="Proto.useMyImage()">
+        <span class="mini-ico my">${ic('RocketOutlined')}</span>
+        <span class="mini-txt"><b>基于我的镜像继续定制 <span class="mini-badge mini-badge--ok">hello-world v1.0.0</span></b><small>以你已发布的镜像为底座，再叠加组件</small></span>
+      </button>
+      <button class="mini-card" type="button" onclick="Proto.request()">
+        <span class="mini-ico req">${ic('BulbOutlined')}</span>
+        <span class="mini-txt"><b>没有想要的系统或软件？</b><small>提交需求，由平台适配后加入基础镜像 / 组件目录</small></span>
+      </button>
+    </div>
+    <div class="sec-head"><h2>或者，从预置组合一键开始</h2><span class="sec-sub">平台维护的常用配方 · 载入后可继续调整</span></div>
+    <div class="combo-grid">${COMBOS.map(comboCard).join('')}</div>
+    <div class="landing-foot">${ic('SafetyCertificateOutlined')} <span>勾选式定制的所有组件均由平台预构建并校验；构建后生成镜像版本草稿，仍需你去「镜像」里确认发布。</span></div>
+    ${b ? `<div class="dock" id="dock">
+      <span class="dock-ico" style="color:${b.color};background:${b.soft}">${esc(b.mono)}</span>
+      <div class="dock-info"><small>已选基础镜像</small><b>${esc(b.name)} <span class="muted" style="font-weight:400">· ${fmtSize(b.size)}</span></b></div>
+      <button class="btn btn--primary" id="dock-cta" type="button" onclick="Proto.nextFromBase()">下一步：选择软件 →</button>
+    </div>` : ''}`;
+  }
+
+  /* ===================== 2 · 勾选软件 ===================== */
+  function compCard(c) {
+    const b = curBase();
+    const builtin = !!b && (b.builtin || []).includes(c.id);
+    const on = c.id in state.selected;
+    return `<button type="button" class="comp ${on ? 'is-on' : ''} ${builtin ? 'is-builtin' : ''}" data-comp="${c.id}" ${builtin ? `onclick="Proto.builtinInfo('${c.id}')"` : `onclick="Proto.toggleComp('${c.id}')"`}>
+      <span class="comp__check">${on || builtin ? '✓' : ''}</span>
+      <span class="comp__ico" style="background:${c.bg};color:${c.color}">${c.mono}</span>
+      <span class="comp__body">
+        <span class="comp__top"><b>${c.name}</b><span class="ver">${on ? esc(state.selected[c.id]) : c.ver}</span></span>
+        <span class="comp__desc">${c.desc}</span>
+        <span class="comp__meta">${fmtSize(c.size)} · ${builtin ? '基础镜像已内置' : '离线预构建'}</span>
+      </span>
+      ${builtin ? '<span class="chip chip--builtin">已内置</span>' : ''}
+    </button>`;
+  }
+
+  function filteredComps() {
+    const q = state.q.trim().toLowerCase();
+    return COMPONENTS.filter((c) => (state.cat === 'all' || c.cat === state.cat) && (!q || (c.name + ' ' + c.desc + ' ' + (c.keywords || '')).toLowerCase().includes(q)));
+  }
+  function compGridHtml() {
+    const list = filteredComps();
+    if (!list.length) return `<div class="empty-panel"><b>没有找到匹配的组件</b>换个关键词，或到其他分类看看。</div>`;
+    return list.map(compCard).join('');
+  }
+
+  function summaryHtml() {
+    const b = curBase();
+    const items = selectedItems();
+    const t = totalSize();
+    const rows = items.map(({ c, ver }) => `<div class="sitem">
+        <span class="sitem__ico" style="background:${c.bg};color:${c.color}">${c.mono}</span>
+        <span class="sitem__name">${c.name} <i>${esc(ver)}</i></span>
+        <span class="sitem__size">${fmtSize(c.size)}</span>
+        <button class="sitem__x" type="button" title="移除" onclick="Proto.toggleComp('${c.id}')">×</button>
+      </div>`).join('');
+    return `<aside class="summary">
+      <div class="summary__hd"><span>我的镜像</span><span class="chip chip--draft">草稿</span></div>
+      <div class="summary__base">
+        <span class="os-ico sm" style="color:${b.color};background:${b.soft}">${esc(b.mono)}</span>
+        <span class="sb-main"><b>${esc(b.name)}</b><small>${esc(b.os)} · ${fmtSize(b.size)}</small></span>
+      </div>
+      ${items.length ? `<div class="summary__list">${rows}</div>` : `<div class="summary__empty">还没有勾选组件 —— 至少选 1 个才能继续。</div>`}
+      <div class="summary__calc">
+        <div class="calc-row"><span>基础镜像</span><span>${fmtSize(t.base)}</span></div>
+        <div class="calc-row"><span>新增组件（${items.length} 个）</span><span>+${fmtSize(t.add)}</span></div>
+        <div class="calc-row calc-row--total"><span>镜像总计</span><span>${fmtSize(t.total)}</span></div>
+        <div class="calc-row"><span>预计用时</span><span>${fmtEta(items.length)}</span></div>
+      </div>
+      <div class="summary__note">${ic('SafetyCertificateOutlined')}<span>全部组件为平台预构建层，构建时<strong>无需联网</strong>；兼容性与依赖已自动校验。</span></div>
+      <button class="btn btn--primary btn--block" type="button" ${items.length ? '' : 'disabled'} onclick="Proto.go('confirm')">下一步：确认并构建 →</button>
+      ${items.length ? `<button class="btn btn--ghost btn--block btn--sm" type="button" onclick="Proto.clearSelected()">清空已选</button>` : ''}
+    </aside>`;
+  }
+
+  function viewComponents() {
+    const b = curBase();
+    const items = selectedItems();
+    const compat = b.compat !== false;
+    const cats = CATS.map((c) => {
+      const n = c.k === 'all' ? COMPONENTS.length : COMPONENTS.filter((x) => x.cat === c.k).length;
+      return `<button class="cat ${state.cat === c.k ? 'is-on' : ''}" type="button" onclick="Proto.setCat('${c.k}')">${c.l} <span class="n">${n}</span></button>`;
+    }).join('');
+    return `
+    <div class="page-head">
+      <div>
+        <h1>选择软件组件</h1>
+        <p class="sub">勾选要装进镜像的软件。组件由平台预构建并校验，构建时无需联网；已内置在基础镜像里的不会重复出现。</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn btn--sm" type="button" onclick="Proto.go('base')">${ic('LeftOutlined')} 更换基础镜像</button>
+      </div>
+    </div>
+    ${stepper(2)}
+    <div class="base-picked">
+      <span class="os-ico sm" style="color:${b.color};background:${b.soft}">${esc(b.mono)}</span>
+      <span class="bp-main"><b>${esc(b.name)}</b><small>${esc(b.os)} · ${esc(b.kind)} · ${esc(b.ver)} · ${fmtSize(b.size)}${b.builtin && b.builtin.length ? ' · 已内置 ' + b.builtin.length + ' 个组件' : ''}</small></span>
+      <button class="btn btn--sm" type="button" onclick="Proto.go('base')">更换</button>
+    </div>
+    ${compat ? `
+    <div class="wizard-cols">
+      <div class="wizard-main">
+        <div class="comp-toolbar">
+          <div class="search">${ic('SearchOutlined')}<input id="comp-q" value="${esc(state.q)}" placeholder="搜索软件（如 python、输入法、chrome）…" oninput="Proto.setQuery(this.value)"/></div>
+          <div class="cats">${cats}</div>
+        </div>
+        <div class="comp-grid" id="comp-grid">${compGridHtml()}</div>
+      </div>
+      ${summaryHtml()}
+    </div>` : `<div class="empty-panel"><b>该基础镜像暂不适配这些组件</b>组件均按 Ubuntu 22.04 预构建；Alpine 这类轻量镜像目前只提供基础系统。<button class="btn btn--sm" type="button" onclick="Proto.go('base')">换一个基础镜像</button></div>`}
+    `;
+  }
+
+  /* ===================== 3 · 确认并构建 ===================== */
+  function viewConfirm() {
+    const b = curBase();
+    const items = selectedItems();
+    const t = totalSize();
+    return `
+    <div class="page-head">
+      <div><h1>确认并构建</h1><p class="sub">最后确认镜像内容与命名。开始构建后会生成镜像版本<strong>草稿</strong>，发布仍需你确认。</p></div>
+    </div>
+    ${stepper(3)}
+    <div class="confirm-cols">
+      <div class="confirm-main">
+        <section class="card">
+          <div class="card__hd"><h3>镜像内容</h3><span class="muted">基础镜像 + ${items.length} 个组件</span></div>
+          <div class="crow crow--base">
+            <span class="os-ico sm" style="color:${b.color};background:${b.soft}">${esc(b.mono)}</span>
+            <span class="crow__main"><b>${esc(b.name)}</b><small>${esc(b.os)} · ${esc(b.kind)} · 基础镜像 ${fmtSize(b.size)}</small></span>
+            <span class="chip chip--ok">已发布</span>
+          </div>
+          ${items.map(({ c, ver }) => `<div class="crow">
+            <span class="comp__ico sm" style="background:${c.bg};color:${c.color}">${c.mono}</span>
+            <span class="crow__main"><b>${c.name}</b><small>${c.desc}</small></span>
+            <select class="mini-select" aria-label="${c.name} 版本" onchange="Proto.setVer('${c.id}', this.value)">${c.versions.map((v) => `<option ${v === ver ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+            <span class="crow__size mono">${fmtSize(c.size)}</span>
+          </div>`).join('')}
+          <div class="crow crow--total"><span class="muted">镜像总计</span><b class="mono">${fmtSize(t.total)}</b></div>
+        </section>
+        <section class="card">
+          <div class="card__hd"><h3>命名与说明</h3></div>
+          <div class="form-grid">
+            <label class="field"><span>镜像名称</span><input id="f-name" value="${esc(state.name)}" oninput="Proto.setField('name', this.value)" placeholder="例如：我的教学镜像"/></label>
+            <label class="field"><span>版本号</span><input id="f-ver" value="${esc(state.version)}" oninput="Proto.setField('version', this.value)" placeholder="1.0.0"/></label>
+          </div>
+          <label class="field"><span>仓库路径（项目前缀自动补全）</span><span class="input-prefix"><i>base-images/</i><input id="f-repo" value="${esc(state.repo)}" oninput="Proto.setField('repo', this.value)" placeholder="custom/my-teaching-image"/></span></label>
+          <label class="field"><span>描述（可选）</span><textarea rows="2" oninput="Proto.setField('desc', this.value)" placeholder="这个镜像用来做什么">${esc(state.desc)}</textarea></label>
+          <div class="form-hint">${ic('InfoCircleOutlined')}<span>构建完成后自动生成<strong>镜像版本草稿</strong>；去「镜像 → 版本管理」点「发布」后，才可用于模板与新建会话。</span></div>
+        </section>
+      </div>
+      <aside class="summary">
+        <div class="summary__hd"><span>构建预估</span></div>
+        <div class="calc-row"><span>基础镜像</span><span>${fmtSize(t.base)}</span></div>
+        <div class="calc-row"><span>新增组件（${items.length} 个）</span><span>+${fmtSize(t.add)}</span></div>
+        <div class="calc-row calc-row--total"><span>镜像总计</span><span>${fmtSize(t.total)}</span></div>
+        <div class="calc-row"><span>预计用时</span><span>${fmtEta(items.length)}</span></div>
+        <div class="calc-row"><span>构建时联网</span><span class="ok-text">不需要 · 离线预构建</span></div>
+        <div class="summary__note">${ic('SafetyCertificateOutlined')}<span>组件均为平台预构建层；构建会记录配方快照（组件版本 + 参数），可复现、可追溯。</span></div>
+        <button class="btn btn--primary btn--block" type="button" onclick="Proto.startBuild()">开始构建 →</button>
+        <button class="btn btn--block" type="button" onclick="Proto.go('components')">${ic('LeftOutlined')} 上一步：调整组件</button>
+      </aside>
+    </div>`;
+  }
+
+  /* ===================== 4 · 构建中 / 完成 ===================== */
+  function buildPlan() {
+    const b = curBase();
+    const items = selectedItems();
+    const steps = [
+      { label: '排队，构建器领取任务', sub: '已领取', dur: 0.6 },
+      { label: '拉取基础镜像层', sub: `${b.name} · ${fmtSize(b.size)}`, dur: 1.0 }
+    ];
+    items.forEach((x, i) => steps.push({ label: `组装组件 ${i + 1}/${items.length} · ${x.c.name} ${x.ver}`, sub: '应用平台预构建层', dur: 1.1 + (i % 2) * 0.3 }));
+    steps.push({ label: '校验镜像内容（verify）', sub: '组件自检通过', dur: 0.8 });
+    steps.push({ label: '推送镜像到 Harbor', sub: 'publisher robot · 校验 digest', dur: 1.2 });
+    steps.push({ label: '生成镜像版本草稿', sub: '写入镜像目录', dur: 0.7 });
+    return steps;
+  }
+
+  function currentStepLabel(b) {
+    const run = b.steps.find((s) => s.status === 'running');
+    return run ? run.label : '准备中';
+  }
+
+  function viewBuilding() {
+    const b = state.build;
+    if (!b) return viewBase();
+    const pct = Math.min(99, Math.round((b.elapsed / b.totalSec) * 100));
+    const base = curBase();
+    const items = selectedItems();
+    const t = totalSize();
+    return `
+    <div class="page-head">
+      <div><h1>正在构建「${esc(state.name)}」</h1><p class="sub">构建正在后台进行 —— 可以离开此页，完成后会在「构建任务」中看到结果与镜像版本草稿。</p></div>
+    </div>
+    ${stepper(4)}
+    <div class="building-wrap">
+      <div>
+        <div class="card build-progress">
+          <div class="bp-top"><span class="bp-label">构建进度</span><span class="bp-pct">${pct}%</span></div>
+          <div class="progress"><span style="width:${pct}%"></span></div>
+          <div class="bp-meta"><span><span class="spin">${ic('LoadingOutlined')}</span>正在组装「${esc(currentStepLabel(b))}」</span><span>已用时 ${b.elapsed.toFixed(1)} 秒 · 预计 ${Math.ceil(b.totalSec)} 秒</span></div>
+        </div>
+        <div class="card bsteps-card">
+          <div class="card__hd"><h3>构建步骤</h3><span class="muted">按组件分段 · 失败会定位到具体组件</span></div>
+          ${b.steps.map((s, i) => `<div class="bstep is-${s.status}">
+            <span class="bdot">${s.status === 'done' ? '✓' : s.status === 'running' ? ic('LoadingOutlined') : (i + 1)}</span>
+            <span class="bstep__main"><b>${esc(s.label)}</b><small>${s.status === 'done' ? esc(s.sub) : s.status === 'running' ? '进行中…' : '等待中'}</small></span>
+            <span class="bstep__dur">${s.status === 'done' ? s.dur.toFixed(1) + 's' : s.status === 'running' ? '…' : ''}</span>
+          </div>`).join('')}
+        </div>
+      </div>
+      <aside class="summary">
+        <div class="summary__hd"><span>本次配置</span><span class="chip chip--draft">草稿</span></div>
+        <div class="summary__base">
+          <span class="os-ico sm" style="color:${base.color};background:${base.soft}">${esc(base.mono)}</span>
+          <span class="sb-main"><b>${esc(base.name)}</b><small>${esc(base.os)} · ${fmtSize(base.size)}</small></span>
+        </div>
+        <div class="summary__list">${items.map(({ c, ver }) => `<div class="sitem">
+            <span class="sitem__ico" style="background:${c.bg};color:${c.color}">${c.mono}</span>
+            <span class="sitem__name">${c.name} <i>${esc(ver)}</i></span>
+            <span class="sitem__size">${fmtSize(c.size)}</span>
+          </div>`).join('')}</div>
+        <div class="summary__calc">
+          <div class="calc-row"><span>镜像总计</span><span>${fmtSize(t.total)}</span></div>
+          <div class="calc-row"><span>产物位置</span><span class="mono">base-images/${esc(state.repo)}</span></div>
+          <div class="calc-row"><span>版本</span><span class="mono">${esc(state.version)}</span></div>
+        </div>
+        <div class="summary__note">${ic('InfoCircleOutlined')}<span>组件均为平台预构建层；构建过程不访问外网。</span></div>
+        <button class="btn btn--block btn--dangerGhost" type="button" onclick="Proto.cancelBuild()">取消构建</button>
+      </aside>
+    </div>`;
+  }
+
+  function viewDone() {
+    const rec = state.lastBuild;
+    if (!rec) return viewBase();
+    const base = curBase();
+    const items = selectedItems();
+    return `
+    <div class="done-wrap">
+      <div class="done-badge">${ic('CheckOutlined')}</div>
+      <h1>镜像构建完成</h1>
+      <p class="sub">已生成镜像版本<strong>草稿</strong> —— 去「镜像」发布后，即可用于模板与新建会话。</p>
+      <div class="card result">
+        <div class="result-hd">
+          <div><div class="result-name">${esc(rec.name)} <span class="chip chip--draft">草稿</span></div><div class="result-sub mono">base-images/${esc(state.repo)}:${esc(state.version)}</div></div>
+          <div class="result-size"><b>${rec.size}</b><small>镜像大小</small></div>
+        </div>
+        <div class="result-grid">
+          <div><small>构建用时</small><b>${rec.duration}</b></div>
+          <div><small>组件</small><b>${items.length} 个 · 离线预构建</b></div>
+          <div><small>基础镜像</small><b>${esc(base.name)}</b></div>
+          <div><small>摘要</small><b class="mono digest">${rec.digest}</b></div>
+        </div>
+        <div class="result-comps">${items.map(({ c, ver }) => `<span class="pre-chip">${c.name} ${esc(ver)}</span>`).join('')}</div>
+      </div>
+      <div class="nextflow">
+        <div class="nx"><i>1</i><div><b>去镜像发布</b><small>镜像 → 版本管理 → 发布</small></div></div>
+        <span class="nx-arrow">→</span>
+        <div class="nx"><i>2</i><div><b>预热到节点</b><small>发布后可点「预热」</small></div></div>
+        <span class="nx-arrow">→</span>
+        <div class="nx"><i>3</i><div><b>模板新建版本</b><small>选择该镜像版本</small></div></div>
+        <span class="nx-arrow">→</span>
+        <div class="nx"><i>4</i><div><b>新建会话</b><small>学生即可使用</small></div></div>
+      </div>
+      <div class="done-actions">
+        <button class="btn btn--primary" type="button" onclick="Proto.toast('原型演示：正式版会跳到「镜像 → 版本管理」并高亮该版本。')">去镜像发布 →</button>
+        <button class="btn" type="button" onclick="Proto.go('tasks')">查看构建任务</button>
+        <button class="btn" type="button" onclick="Proto.restart()">再做一个</button>
+      </div>
+    </div>`;
+  }
+
+  /* ===================== 构建任务 ===================== */
+  function taskRow(t) {
+    const kind = t.kind === 'recipe' ? '<span class="task-kind">组件定制</span>' : '<span class="task-kind task-kind--expert">专家模式 Dockerfile</span>';
+    const sub = t.kind === 'recipe' ? t.comps.map((id) => (compById(id) || {}).name || id).join(' · ') : '自定义 Dockerfile · 直接构建';
+    const st = t.status === 'succeeded' ? '<span class="chip chip--ok">成功</span>' : '<span class="chip chip--bad">失败</span>';
+    return `<tr>
+      <td><div class="task-name">${esc(t.name)} ${kind}</div><div class="task-sub">${esc(sub)}</div>${t.error ? `<div class="task-err">${ic('CloseCircleOutlined')}<span>${esc(t.error)}</span></div>` : ''}</td>
+      <td class="muted">${esc(t.base)}</td>
+      <td>${st}</td>
+      <td class="mono">${esc(t.size)}</td>
+      <td class="mono">${esc(t.duration)}</td>
+      <td class="mono muted">${esc(t.time)}</td>
+      <td class="act"><span class="act-links"><button class="act-link" type="button" onclick="Proto.taskDetail('${t.id}')">详情</button>${t.status === 'failed' ? `<button class="act-link" type="button" onclick="Proto.retry('${t.id}')">重试</button>` : `<button class="act-link" type="button" onclick="Proto.taskDetail('${t.id}')">再次构建</button>`}</span></td>
+    </tr>`;
+  }
+
+  function viewTasks() {
+    const all = state.tasks;
+    const counts = { all: all.length, succeeded: all.filter((t) => t.status === 'succeeded').length, failed: all.filter((t) => t.status === 'failed').length };
+    const list = all.filter((t) => state.taskFilter === 'all' || t.status === state.taskFilter);
+    return `
+    <div class="page-head">
+      <div><h1>构建任务</h1><p class="sub">组件定制与专家模式 Dockerfile 的构建任务都在这里；失败会定位到具体组件，可以直接重试。</p></div>
+      <div class="head-actions">
+        <button class="btn btn--sm" type="button" onclick="Proto.go('base')">${ic('LeftOutlined')} 镜像工坊</button>
+        <button class="btn btn--primary btn--sm" type="button" onclick="Proto.restart()">＋ 新建定制</button>
+      </div>
+    </div>
+    <div class="task-tabs">
+      ${[['all', '全部'], ['succeeded', '成功'], ['failed', '失败']].map(([k, l]) => `<button class="tab ${state.taskFilter === k ? 'is-on' : ''}" type="button" onclick="Proto.setTaskFilter('${k}')">${l} <span class="n">${counts[k] || 0}</span></button>`).join('')}
+    </div>
+    <div class="panel">
+      <table class="table">
+        <thead><tr><th>构建</th><th>基础镜像</th><th>状态</th><th>大小</th><th>用时</th><th>时间</th><th></th></tr></thead>
+        <tbody>${list.length ? list.map(taskRow).join('') : '<tr><td colspan="7"><div class="empty">这个筛选下还没有构建任务</div></td></tr>'}</tbody>
+      </table>
+    </div>
+    <div class="landing-foot">${ic('InfoCircleOutlined')} <span>「专家模式 Dockerfile」是高级入口（保留给开发者）；普通用户在镜像工坊里勾选组件即可。两条路径的产物都进入同一个镜像目录。</span></div>`;
+  }
+
+  /* ===================== actions ===================== */
+  function render() {
+    document.getElementById('nav').innerHTML = navHtml();
+    const crumb = document.getElementById('crumb');
+    if (crumb) crumb.textContent = state.screen === 'tasks' ? '镜像工坊 / 构建任务' : '镜像工坊';
+    let html = '';
+    switch (state.screen) {
+      case 'components': html = viewComponents(); break;
+      case 'confirm': html = viewConfirm(); break;
+      case 'building': html = viewBuilding(); break;
+      case 'done': html = viewDone(); break;
+      case 'tasks': html = viewTasks(); break;
+      default: html = viewBase();
+    }
+    document.getElementById('view').innerHTML = html;
+  }
+
+  function go(screen) {
+    if (screen === 'components') { state.cat = 'all'; state.q = ''; }
+    if (screen === 'base') { state.baseId = null; state.selected = {}; state.build = null; state.lastBuild = null; }
+    state.screen = screen;
+    try { history.replaceState(null, '', '#' + screen); } catch (e) {}
+    render();
+    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+  }
+
+  function selectBase(id) {
+    const b = baseById(id);
+    if (!b) return;
+    state.baseId = id;
+    const builtin = b.builtin || [];
+    Object.keys(state.selected).forEach((cid) => { if (builtin.includes(cid)) delete state.selected[cid]; });
+    if (b.compat === false) state.selected = {};
+    render();
+  }
+
+  function nextFromBase() {
+    if (!state.baseId) { toast('请先选择一个基础镜像'); return; }
+    go('components');
+  }
+
+  function toggleComp(id) {
+    const c = compById(id);
+    const b = curBase();
+    if (!c || !b) return;
+    if ((b.builtin || []).includes(id)) return;
+    if (b.compat === false) return;
+    if (id in state.selected) {
+      const dependents = Object.keys(DEPS).filter((k) => DEPS[k].includes(id) && (k in state.selected)).map((k) => compById(k).name);
+      if (dependents.length) { toast(`「${dependents.join('、')}」依赖「${c.name}」，请先取消它`); return; }
+      delete state.selected[id];
+      render();
+      return;
+    }
+    let conflictMsg = '';
+    (CONFLICTS[id] || []).forEach((cid) => { if (cid in state.selected) { delete state.selected[cid]; conflictMsg = `「${c.name}」与「${compById(cid).name}」互斥，已自动取消后者`; } });
+    state.selected[id] = c.ver;
+    const added = [];
+    (DEPS[id] || []).forEach((dep) => { if (!(dep in state.selected)) { state.selected[dep] = compById(dep).ver; added.push(compById(dep).name); } });
+    render();
+    if (conflictMsg) toast(conflictMsg);
+    else if (added.length) toast(`已自动勾选依赖：${added.join('、')}`);
+  }
+
+  function builtinInfo(id) {
+    const b = curBase();
+    const c = compById(id);
+    toast(`「${c.name}」已内置在「${b.name}」里，无需重复勾选。`);
+  }
+
+  function setVer(id, v) { if (id in state.selected) { state.selected[id] = v; render(); } }
+  function setCat(k) { state.cat = k; render(); }
+  function setQuery(v) {
+    state.q = v;
+    const grid = document.getElementById('comp-grid');
+    if (grid) grid.innerHTML = compGridHtml();
+  }
+  function clearSelected() { state.selected = {}; render(); }
+  function setField(k, v) { state[k] = v; }
+
+  function applyCombo(key) {
+    const c = COMBOS.find((x) => x.key === key);
+    if (!c) return;
+    state.baseId = c.base;
+    state.selected = Object.assign({}, c.comps);
+    state.cat = 'all'; state.q = '';
+    go('components');
+    toast(`已载入预置组合「${c.name}」，可继续调整`);
+  }
+
+  function useMyImage() { state.baseId = 'hello-world'; state.selected = {}; go('components'); toast('已选择「我的镜像 · hello-world v1.0.0」为基础镜像'); }
+  function winInfo() { toast('Windows 桌面将以 Windows 虚拟机方式提供（VM 运行时 · 规划中），不支持容器层定制。'); }
+  function request() { toast('已记录需求：由平台适配后加入基础镜像 / 组件目录。'); }
+  function expert() { toast('专家模式：保留现有 Dockerfile 构建入口（高级选项，默认仅管理员）。'); }
+
+  function startBuild() {
+    if (!state.name.trim()) { toast('请填写镜像名称'); return; }
+    if (!state.version.trim()) { toast('请填写版本号'); return; }
+    if (!state.repo.trim()) { toast('请填写仓库路径'); return; }
+    if (!selectedItems().length) { toast('请至少勾选一个组件'); return; }
+    const steps = buildPlan();
+    state.build = { steps: steps.map((s) => Object.assign({ status: 'pending' }, s)), startedAt: performance.now(), totalSec: steps.reduce((a, s) => a + s.dur, 0), elapsed: 0, timer: null };
+    state.screen = 'building';
+    try { history.replaceState(null, '', '#building'); } catch (e) {}
+    window.scrollTo({ top: 0 });
+    render();
+    state.build.timer = setInterval(tickBuild, 120);
+    tickBuild();
+  }
+
+  function tickBuild() {
+    const b = state.build;
+    if (!b) return;
+    const el = (performance.now() - b.startedAt) / 1000;
+    let acc = 0;
+    b.steps.forEach((s) => { const s0 = acc; const s1 = acc + s.dur; s.status = el >= s1 ? 'done' : el >= s0 ? 'running' : 'pending'; acc = s1; });
+    b.elapsed = Math.min(el, b.totalSec);
+    if (el >= b.totalSec) { clearInterval(b.timer); b.timer = null; finishBuild(); return; }
+    if (state.screen === 'building') render();
+  }
+
+  function finishBuild() {
+    const base = curBase();
+    const items = selectedItems();
+    const t = totalSize();
+    const rec = {
+      id: 'b-' + Date.now(), name: state.name.trim(), kind: 'recipe', base: base.name,
+      status: 'succeeded', time: '刚刚', size: fmtSize(t.total),
+      duration: Math.round(state.build.totalSec) + ' 秒', comps: items.map((x) => x.c.id),
+      digest: 'sha256:' + randomHex(64)
+    };
+    state.tasks.unshift(rec);
+    state.lastBuild = rec;
+    state.build = null;
+    state.screen = 'done';
+    try { history.replaceState(null, '', '#done'); } catch (e) {}
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  function cancelBuild() {
+    if (state.build && state.build.timer) clearInterval(state.build.timer);
+    state.build = null;
+    state.screen = 'confirm';
+    try { history.replaceState(null, '', '#confirm'); } catch (e) {}
+    render();
+    toast('已取消构建（原型演示）');
+  }
+
+  function restart() {
+    state.baseId = null; state.selected = {}; state.build = null; state.lastBuild = null;
+    state.cat = 'all'; state.q = '';
+    state.name = '我的教学镜像'; state.version = '1.0.0'; state.repo = 'custom/my-teaching-image';
+    state.desc = 'Python + Jupyter + VS Code + 中文输入法的教学环境';
+    state.screen = 'base';
+    try { history.replaceState(null, '', '#base'); } catch (e) {}
+    render(); window.scrollTo({ top: 0 });
+  }
+
+  function setTaskFilter(k) { state.taskFilter = k; render(); }
+  function taskDetail() { toast('原型演示：正式版打开构建详情 —— 按组件分段的日志、verify 结果与失败归因。'); }
+  function retry() { toast('原型演示：重试会用同一份配方快照再构建一次（组件版本不变）。'); }
+  function nav(id) {
+    if (id === 'workshop') { if (state.screen === 'tasks') go('base'); else window.scrollTo({ top: 0 }); return; }
+    if (id === 'images') { toast('原型演示：发布入口在「镜像」→ 该镜像 → 版本管理。正式版会直接跳转并高亮。'); return; }
+    toast('原型仅演示「镜像工坊」流程；其余模块沿用现有控制台。');
+  }
+
+  window.Proto = { nav, go, selectBase, nextFromBase, toggleComp, builtinInfo, setVer, setCat, setQuery, clearSelected, setField, applyCombo, useMyImage, winInfo, request, expert, startBuild, cancelBuild, restart, setTaskFilter, taskDetail, retry, toast };
+
+  /* ===================== boot ===================== */
+  (function boot() {
+    let h = (location.hash || '').replace(/^#\/?/, '') || 'base';
+    if (['components', 'confirm', 'tasks'].includes(h)) {
+      state.baseId = 'ubuntu';
+      state.selected = { vscode: '1.97', python: '3.11', jupyter: '4.2', chrome: '131', 'chinese-fonts': '1.0', fcitx5: '5.1' };
+      state.screen = h;
+    } else {
+      state.screen = 'base';
+    }
+    render();
+  })();
+})();
+</script>
+</body>
+</html>
