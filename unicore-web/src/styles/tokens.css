@@ -1,0 +1,151 @@
+/**
+ * UniCore 设计令牌（Design Tokens）
+ *
+ * 权威来源：teachos `main` 分支 `teachos-web/src/styles/teaching-tokens.css`（V2，2026-07-22）。
+ * 命名前缀由 `--tk-*`（teaching_OS）映射为 `--uc-*`（UniCore），值保持一致，
+ * 以保证后续两个平台接入后视觉语言统一、不产生割裂感。
+ *
+ * 规则（同 teachos docs/design.md）：
+ * - Token-first：所有视觉值从 CSS 变量派生，禁止在组件样式里写裸 hex；
+ * - 克制配色：中性灰白底 + 靛蓝紫品牌色，仅用于关键操作；
+ * - 3 级圆角：4px（控件）/ 8px（表面）/ 999px（胶囊），另有 6px / 12px 过渡档；
+ * - 系统字体栈：零 Web 字体依赖；
+ * - 单一入口：时间格式化 `src/utils/format.ts`、图标 `@ant-design/icons`。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ======== 字体族 ======== */
+  --uc-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei', 'Hiragino Sans GB', 'Helvetica Neue', sans-serif;
+  --uc-font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas',
+    'JetBrains Mono', monospace;
+
+  /* ======== 字重 ======== */
+  --uc-font-weight-bold: 700;
+  --uc-font-weight-semibold: 600;
+  --uc-font-weight-normal: 400;
+
+  /* ======== 行高 ======== */
+  --uc-line-height-heading: 1.3;
+  --uc-line-height-body: 1.7;
+  --uc-line-height-content: 1.8;
+
+  /* ======== 字号梯度（对齐 teaching-tokens） ======== */
+  --uc-font-hero-value: 32px;
+  --uc-font-page-title: 28px;
+  --uc-font-summary-value: 22px;
+  --uc-font-section-title: 20px;
+  --uc-font-subtitle: 18px;
+  --uc-font-card-title: 17px;
+  --uc-font-body: 15px;
+  --uc-font-body-sm: 14px;
+  --uc-font-body-xs: 13px;
+  --uc-font-eyebrow: 12px;
+
+  /* ======== 间距 ======== */
+  --uc-space-xs: 4px;
+  --uc-space-sm: 8px;
+  --uc-space-md: 12px;
+  --uc-space-lg: 16px;
+  --uc-space-xl: 20px;
+  --uc-space-2xl: 24px;
+  --uc-space-3xl: 32px;
+
+  /* ======== 圆角 ======== */
+  --uc-radius-sm: 4px;
+  --uc-radius-tag: 6px;
+  --uc-radius-md: 8px;
+  --uc-radius-lg: 12px;
+  --uc-radius-full: 999px;
+
+  /* ======== 阴影 ======== */
+  --uc-shadow-none: 0 0 0 transparent;
+  --uc-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --uc-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.06);
+  --uc-shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --uc-shadow-xl: 0 12px 40px rgba(15, 23, 42, 0.12);
+
+  /* ======== 过渡 ======== */
+  --uc-transition-fast: 0.15s ease;
+  --uc-transition-normal: 0.2s ease;
+  --uc-transition-slow: 0.3s ease;
+
+  /* ======== 品牌色：靛蓝（与 teaching-tokens 同值） ======== */
+  --uc-color-primary-25: #f8f6ff;
+  --uc-color-primary-50: #f3f0ff;
+  --uc-color-primary-100: #d1c9ff;
+  --uc-color-primary-200: #aca1ff;
+  --uc-color-primary-300: #7d72f2;
+  --uc-color-primary: #4f46e5;
+  --uc-color-primary-600: #3432bf;
+  --uc-color-primary-700: #202299;
+  --uc-color-primary-800: #121773;
+  --uc-color-primary-900: #0b114d;
+
+  /* ======== 语义色 ======== */
+  --uc-color-success: #10b981;
+  --uc-color-success-50: #ecfdf5;
+  --uc-color-success-ink: #047857;
+  --uc-color-warning: #f59e0b;
+  --uc-color-warning-50: #fffbeb;
+  --uc-color-warning-ink: #b45309;
+  --uc-color-error: #ef4444;
+  --uc-color-error-50: #fef2f2;
+  --uc-color-error-ink: #b91c1c;
+  --uc-color-info: #6366f1;
+  --uc-color-info-50: #eef2ff;
+
+  /* ======== 中性色：Slate ======== */
+  --uc-color-slate-900: #0f172a;
+  --uc-color-slate-800: #1e293b;
+  --uc-color-slate-700: #334155;
+  --uc-color-slate-600: #475569;
+  --uc-color-slate-500: #64748b;
+  --uc-color-slate-400: #94a3b8;
+  --uc-color-slate-200: #e2e8f0;
+  --uc-color-slate-100: #f1f5f9;
+  --uc-color-slate-50: #f8fafc;
+
+  /* ======== 文字色 ======== */
+  --uc-text-primary: #172033;
+  --uc-text-secondary: #475569;
+  --uc-text-muted: #64748b;
+  --uc-text-disabled: #94a3b8;
+
+  /* ======== 交互态 ======== */
+  --uc-bg-page: #f5f7fb;
+  --uc-bg-card: #ffffff;
+  --uc-bg-hover: #f1f5f9;
+  --uc-bg-selected: #f3f0ff;
+  --uc-bg-elevated: #ffffff;
+  --uc-bg-input: #ffffff;
+  --uc-bg-subtle: #f8fafc;
+  --uc-border-default: #e2e8f0;
+  --uc-border-strong: #cbd5e1;
+  --uc-border-focus: #aca1ff;
+
+  /* ======== 梯度 ======== */
+  --uc-gradient-brand: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  --uc-gradient-sidebar: linear-gradient(180deg, #312e81 0%, #4338ca 40%, #4f46e5 100%);
+
+  /* ======== 图标尺寸 ======== */
+  --uc-icon-xs: 14px;
+  --uc-icon-sm: 16px;
+  --uc-icon-md: 20px;
+  --uc-icon-lg: 24px;
+  --uc-icon-xl: 48px;
+
+  /* ======== 布局 ======== */
+  --uc-layout-header-height: 56px;
+  --uc-layout-sidebar-width: 240px;
+  --uc-layout-sidebar-width-collapsed: 72px;
+  --uc-layout-content-padding: 24px 28px 40px;
+  --uc-layout-page-gap: 16px;
+
+  /* ======== 断点 ======== */
+  --uc-bp-collapse: 960px;
+  --uc-bp-reflow: 1100px;
+  --uc-bp-content: 768px;
+}

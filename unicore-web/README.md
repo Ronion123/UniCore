@@ -1,0 +1,116 @@
+# unicore-web
+
+UniCore 容器资源中心 · 管理控制台（前端重构版）。
+
+替代 `prototype/console-live.html`（原型修正版单文件前端）的规范前端工程：**React 18 + TypeScript + Vite 6 + Ant Design 5.29.3 + Less + Zustand**。
+技术选型与设计体系对齐 **teachos `main` 分支**（`teachos-web`），以保证后续两个平台接入后视觉语言一致、不产生割裂感。
+
+---
+
+## 快速开始
+
+```bash
+cd unicore-web
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # tsc --noEmit && vite build → dist/
+npm run preview    # 预览构建产物
+npm run typecheck  # 仅类型检查
+```
+
+> 本地 dev（`http://localhost:5173`）默认会去请求 `http://localhost:18000`；要连 22.244 旧栈，请在 URL 上加 `?api=http://192.168.22.244:18000`：
+> `http://localhost:5173/?api=http://192.168.22.244:18000#/`
+>
+> Windows 上若 `vite build` 报 esbuild 临时文件 `Access is denied`，把 `TEMP`/`TMP` 指到项目内目录再构建（例如 `$env:TEMP='D:\hy_project\UniCore\.tmp\esbuild-tmp'`）。
+
+## API 基址规则（`src/api/client.ts`）
+
+| 部署方式 | `API_BASE` |
+|---|---|
+| HTTPS 网关（`https://…:18443/unicore-web/`） | 同源 `/api/admin/v1/runtime`（nginx 反代 control） |
+| HTTP 旧栈（`http://…:18080/unicore-web/`） | `http://<host>:18000` |
+| 显式覆盖 | URL 加 `?api=http://host:18000` 或 `?api=https://host:18443` |
+
+控制面路由前缀固定为 `/api/admin/v1/runtime`（`RT_ROOT`）。
+
+## 设计体系（对齐 teachos main）
+
+- `src/styles/tokens.css` —— `--uc-*` 设计令牌，**同值映射**自 teachos `teachos-web/src/styles/teaching-tokens.css`（V2）：
+  - 品牌色靛蓝 `#4f46e5`（`--uc-color-primary`）；Slate 中性色；成功 `#10b981` / 警告 `#f59e0b` / 错误 `#ef4444` / 信息 `#6366f1`
+  - 字号梯度 32/28/22/20/18/17/15/14/13/12；系统字体栈；等宽 `SF Mono/Fira Code/Consolas…`
+  - 间距 4/8/12/16/20/24/32；圆角 4/6/8/12/999；阴影 sm/md/lg/xl；过渡 0.15/0.2/0.3s
+  - 布局：侧栏 240px（可收起 72px）、顶栏 56px、内容区 24px 28px 40px
+- `src/styles/app.less` —— 应用壳、卡片、表格、状态标签、按钮、详情、文件、日志等组件样式；**只消费 `var(--uc-*)`**。
+- Ant Design 主题在 `src/main.tsx` 的 `ConfigProvider` 中配置：
+  `colorPrimary #4f46e5`、`borderRadius 6`、同 teachos 的系统字体栈等。
+- 状态颜色语义延续：成功绿 / 警告橙 / 错误红 / 信息靛蓝；状态标签为 `chip chip--ok|warn|bad|info`。
+- 文案：页面标题 28px/600 + 灰色副标题 14px；空状态带说明与 CTA；表单标签 13px。
+
+> 与 teachos `docs/design.md` 的关系：那份规范是权威源；本工程沿用其 Token 架构、视觉方向（专业克制 / 工具感）与组件约定。
+> 原 `teaching-tokens.css` 的 `--tk-*` 前缀在本工程映射为 `--uc-*`（见 tokens.css 顶部注释）。
+
+## 目录结构
+
+```
+unicore-web/
+├─ index.html
+├─ vite.config.ts            # base: './'（可挂在任意前缀下）
+├─ tsconfig.json
+├─ package.json
+└─ src/
+   ├─ main.tsx               # ConfigProvider(主题) + HashRouter + AntdApp
+   ├─ App.tsx                # 路由
+   ├─ api/client.ts          # fetch 封装（query / json / form / multipart）
+   ├─ api/types.ts           # 与 app/schemas.py 对齐的 TS 类型
+   ├─ hooks/useAsync.ts      # 加载 + 轮询 + 手动 reload
+   ├─ store/                 # zustand：ui（新建会话弹窗）、overview（导航计数/连接态）
+   ├─ layouts/AppShell.tsx   # 侧栏 + 顶栏 + Outlet
+   ├─ components/            # NewSessionModal、Chip/PageHead/Empty/LoadingBlock
+   ├─ pages/
+   │  ├─ OverviewPage.tsx        # 总览（KPI + 活动实例 + 最近事件 + 快捷入口 + 队列）
+   │  ├─ InstancesPage.tsx       # 实例列表（状态筛选 + 表格 + 打开详情）
+   │  ├─ InstanceDetailPage.tsx  # 实例详情（概览 / 入口 / 文件 / 日志）
+   │  ├─ InstanceFilesTab.tsx    # 文件浏览 / 上传 / 新建 / 编辑保存 / 删除
+   │  ├─ InstanceLogsTab.tsx     # 容器日志
+   │  ├─ TemplatesPage.tsx       # 模板 + 发布版本 + 授权平台（新建版本表单含 入口/挂载/命令/env/探针）
+   │  ├─ ImagesPage.tsx          # 镜像 + 版本 + 预热 + 停用/发布
+   │  ├─ RegistriesPage.tsx      # 镜像仓库（健康状态 / 浏览制品 / 按摘要导入 / Harbor artifacts）
+   │  ├─ ProfilesPage.tsx        # 资源规格
+   │  ├─ PlatformsPage.tsx       # 平台接入（公钥/配额/回调密钥/详情）
+   │  ├─ NodesPage.tsx           # 节点
+   │  └─ EventsPage.tsx          # 审计（搜索）
+   ├─ styles/tokens.css
+   ├─ styles/app.less
+   └─ utils/format.ts        # 时间/大小/状态文案/事件标签（唯一入口）
+```
+
+## 路由（HashRouter）
+
+| 路径 | 页面 |
+|---|---|
+| `#/` | 总览 |
+| `#/instances` | 实例 |
+| `#/instances/{session_no}/{instance_no}`（可加 `?tab=access\|files\|logs`） | 实例详情 |
+| `#/templates` | 模板 |
+| `#/images` | 镜像 |
+| `#/registries` | 镜像仓库 |
+| `#/profiles` | 资源规格 |
+| `#/platforms` | 平台接入 |
+| `#/nodes` | 节点 |
+| `#/events` | 审计 |
+
+> 用 HashRouter 是为了静态托管（python http.server / nginx 无 rewrite）下刷新不 404。
+
+## 与旧控制台（`prototype/console-live.html`）的关系
+
+- 功能对齐：总览、实例（筛选/详情/入口/文件/日志）、模板/版本/授权、镜像/版本/预热、镜像仓库（浏览/导入/健康）、资源规格、平台接入（公钥/配额/轮换/删除）、节点、审计——均已覆盖。
+- 旧文件**保留**（可对照、可回退）；新控制台部署在 `/unicore-web/` 子路径下，旧控制台仍在 `console-live.html`。
+- 新增：统一的侧栏分组导航、响应式（≤960px 隐藏侧栏）、`?tab=` 深链、Harbor 健康卡片、镜像预热任务轮询等。
+
+## 部署（22.244）
+
+1. 构建：`npm run build` → `dist/`；
+2. 上传 `dist/` 到：
+   - 旧栈：`/data/unicore/prototype/unicore-web/`（`http://192.168.22.244:18080/unicore-web/`）
+   - lab 网关：`/data/uc-harbor-lab/prototype/unicore-web/`（`https://192.168.22.244:18443/unicore-web/`）
+3. lab 网关 `nginx.conf` 已加：`location /unicore-web/ { index index.html; try_files $uri $uri/ =404; }`（改完需 `docker restart uc-harbor-lab-gateway-1` 使文件 bind mount 生效）。
