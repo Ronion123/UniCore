@@ -10,6 +10,7 @@ from .config import settings
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
+    hide_parameters=True,
     pool_size=10,
     max_overflow=20,
     future=True,

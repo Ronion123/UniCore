@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -19,6 +20,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .image_policy import admit, instance_grant
 from .models import (
     Image,
     ImageVersion,
@@ -51,7 +53,7 @@ from .runtime_quota import actor_key, reserve
 from .runtime_security import build_vnc_url, build_web_url, sign_access_token
 from .runtime_templates import TemplateError, get_release, get_template, is_authorized, resolve_release
 
-ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
+ACTIVE_STATUSES = ("queued", "scheduling", "preparing_image", "creating", "starting", "running", "stopping")
 TERMINAL_STATUSES = ("stopped", "failed", "expired", "deleted")
 SERVICE_ACTOR = "local"
 
@@ -158,7 +160,8 @@ def _release_allocation(db: Session, instance: Instance) -> None:
 
 def _release_instance_node(db: Session, instance: Instance) -> None:
     """归还节点分配账并解除节点归属（删除/取消时调用）。"""
-    _release_allocation(db, instance)
+    if instance.status != "stopped":
+        _release_allocation(db, instance)
     instance.node_id = None
 
 
@@ -239,6 +242,8 @@ def create_session(
             raise SessionError("镜像未发布或已删除", status_code=422)
         image_ref = version.image_ref
 
+    private = admit(db, version, release=release)
+
     # 4) 规格：显式覆盖 > 资源规格 > 模板发布版本 > 系统默认
     profile = None
     if resource_profile_id is not None:
@@ -258,7 +263,7 @@ def create_session(
 
     # 5) 配额：平台级 + 外部用户级（平台级不足 → 429；用户级不足 → 403）
     reserve_platform(db, platform_id, resolved_class, resolved_cpu, resolved_mem)
-    reserve(db, actor_id, resolved_class)
+    reserve(db, actor_id, resolved_class, platform_id=platform_id)
 
     # 6) TTL：默认 / 上限
     ttl = int(ttl_minutes or settings.runtime_default_ttl_minutes)
@@ -302,6 +307,7 @@ def create_session(
         runtime_type="docker",
         image_version_id=image_version_id,
         image_ref=image_ref,
+        image_digest=version.digest if private else None,
         cpu=resolved_cpu,
         memory_mb=resolved_mem,
         cpu_request=resolved_cpu,
@@ -345,13 +351,13 @@ def create_session(
 # ---------------------------------------------------------------------------
 
 
-def stop_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+def stop_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR, commit: bool = True) -> SessionRow:
     session = get_session_row(db, session_no)
     now = _now()
     for instance in session_instances(db, session):
         if instance.status in ("stopping", "stopped", "failed", "expired"):
             continue
-        if instance.status in ("queued", "scheduling", "creating"):
+        if instance.status in ("queued", "scheduling", "preparing_image", "creating"):
             # 还没被 Agent 接管：直接取消，释放节点分配
             _release_instance_node(db, instance)
             instance.status = "stopped"
@@ -368,18 +374,33 @@ def stop_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) ->
         instance.status = "stopped"
         instance.stopped_at = now
         record_event(db, instance.id, "stop", actor=actor)
-    db.commit()
-    db.refresh(session)
+    if commit:
+        db.commit()
+        db.refresh(session)
     return session
 
 
-def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR, commit: bool = True) -> SessionRow:
     session = get_session_row(db, session_no)
+    if session.status in ("closed", "expired", "failed"):
+        raise SessionError("会话已结束", status_code=409)
     now = _now()
     for instance in session_instances(db, session):
         if instance.status in ("running", "starting"):
             continue
         if instance.status not in ("stopped", "failed"):
+            continue
+        if instance.expires_at and not instance.ttl_paused and instance.expires_at <= now:
+            raise SessionError("实例已过期", status_code=409)
+        reserve_platform(db, session.platform_id, instance.runtime_class,
+                         int(instance.cpu_request or instance.cpu), int(instance.memory_mb_request or instance.memory_mb))
+        reserve(db, session.external_user_id, instance.runtime_class, platform_id=session.platform_id)
+        if instance.image_digest and not instance.runtime_ref:
+            instance_grant(db, instance, "create")
+            instance.status = "queued"
+            instance.queued_at = now
+            instance.stopped_at = instance.pull_task_id = instance.last_error = None
+            record_event(db, instance.id, "start", {"stage": "requeued"}, actor=actor)
             continue
         request_cpu = int(instance.cpu_request or instance.cpu)
         request_mem = int(instance.memory_mb_request or instance.memory_mb)
@@ -392,7 +413,7 @@ def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -
             # 多节点模式下必须回原节点；单机模式无节点分配账，直接启动
             raise SessionError("实例没有可用节点，请重新申请环境", status_code=409)
         try:
-            agent_start_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
+            agent_start_instance(str(instance.id), endpoint=_agent_endpoint(db, instance), ticket=instance_grant(db, instance, "start"))
         except RuntimeAgentError as exc:
             if allocated and instance.node_id is not None:
                 release_node(db, instance.node_id, request_cpu, request_mem)
@@ -401,37 +422,41 @@ def start_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -
             raise SessionError(str(exc), status_code=exc.status_code) from exc
         instance.status = "running"
         instance.started_at = now
+        instance.stopped_at = None
         instance.last_error = None
         record_event(db, instance.id, "start", actor=actor)
-    db.commit()
-    db.refresh(session)
+    if commit:
+        db.commit()
+        db.refresh(session)
     return session
 
 
-def restart_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR) -> SessionRow:
+def restart_session(db: Session, session_no: str, *, actor: str = SERVICE_ACTOR, commit: bool = True) -> SessionRow:
     session = get_session_row(db, session_no)
     for instance in session_instances(db, session):
         if instance.status not in ("running", "starting"):
             continue
         try:
-            agent_restart_instance(str(instance.id), endpoint=_agent_endpoint(db, instance))
+            agent_restart_instance(str(instance.id), endpoint=_agent_endpoint(db, instance), ticket=instance_grant(db, instance, "restart"))
         except RuntimeAgentError as exc:
             instance.last_error = str(exc)[:2000]
             db.commit()
             raise SessionError(str(exc), status_code=exc.status_code) from exc
         record_event(db, instance.id, "restart", actor=actor)
-    db.commit()
-    db.refresh(session)
+    if commit:
+        db.commit()
+        db.refresh(session)
     return session
 
 
 def delete_session(
-    db: Session, session_no: str, *, purge_workspace: bool = False, actor: str = SERVICE_ACTOR
+    db: Session, session_no: str, *, purge_workspace: bool = False, actor: str = SERVICE_ACTOR,
+    commit: bool = True,
 ) -> None:
     session = get_session_row(db, session_no)
     now = _now()
     for instance in session_instances(db, session):
-        if instance.status not in ("queued", "scheduling"):
+        if instance.status not in ("queued", "scheduling", "preparing_image"):
             try:
                 agent_delete_instance(
                     str(instance.id),
@@ -453,7 +478,8 @@ def delete_session(
     session.status = "closed"
     session.closed_at = now
     session.closed_reason = "deleted"
-    db.commit()
+    if commit:
+        db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -464,7 +490,7 @@ def delete_session(
 def issue_access(
     db: Session, session_no: str, *, instance_no: str | None = None
 ) -> dict[str, object]:
-    """签发一次性访问票据，返回桌面（VNC）或网页（HTTP）入口 URL。"""
+    """签发短期访问票据，返回桌面（VNC）或网页（HTTP）入口 URL。"""
     session = get_session_row(db, session_no)
     instance = _pick_instance(db, session, instance_no)
     if instance.status != "running":
@@ -482,7 +508,8 @@ def issue_access(
         instance.id,
         settings.runtime_access_secret,
         ttl_seconds=settings.runtime_access_ttl_seconds,
-        subject=session.external_user_id,
+        subject=hashlib.sha256(f"{session.platform_id}:{session.external_user_id}".encode()).hexdigest()
+        if session.platform_id else session.external_user_id,
     )
     now = _now()
     if access_mode == "http":

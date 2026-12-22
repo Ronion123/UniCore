@@ -9,7 +9,7 @@ from .config import settings
 from .models import Instance, Session as SessionRow
 
 # 占配额的状态：一旦进入排队就视为已占用，直到停止/失败/过期/删除
-ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
+ACTIVE_STATUSES = ("queued", "scheduling", "preparing_image", "creating", "starting", "running", "stopping")
 DESKTOP_CLASS = "interactive_desktop"
 HEADLESS_CLASSES = ("headless", "batch")
 
@@ -111,7 +111,7 @@ def decide_quota(snapshot: QuotaSnapshot, limits: QuotaLimits, runtime_class: st
     return QuotaDecision(True)
 
 
-def snapshot_for_actor(db: Session, actor: str) -> QuotaSnapshot:
+def snapshot_for_actor(db: Session, actor: str, platform_id=None) -> QuotaSnapshot:
     """统计某个外部用户当前占用的配额（经 session.external_user_id 归属）。"""
     rows = db.execute(
         select(Instance.runtime_class, func.count())
@@ -120,6 +120,7 @@ def snapshot_for_actor(db: Session, actor: str) -> QuotaSnapshot:
             Instance.deleted_at.is_(None),
             Instance.status.in_(ACTIVE_STATUSES),
             SessionRow.external_user_id == actor,
+            SessionRow.platform_id == platform_id,
         )
         .group_by(Instance.runtime_class)
     ).all()
@@ -135,14 +136,15 @@ def reserve(
     runtime_class: str,
     *,
     limits: QuotaLimits | None = None,
+    platform_id=None,
 ) -> None:
     """在调用方事务内预留一个配额位。
 
     使用事务级 advisory lock 串行化同一 actor 的并发创建，消除
     "先 count 再 insert" 的超卖窗口。调用方负责 commit/rollback。
     """
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:actor, 0))"), {"actor": actor})
-    decision = decide_quota(snapshot_for_actor(db, actor), limits or limits_from_settings(), runtime_class)
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:actor, 0))"), {"actor": f"user:{platform_id}:{actor}"})
+    decision = decide_quota(snapshot_for_actor(db, actor, platform_id), limits or limits_from_settings(), runtime_class)
     if not decision.allowed:
         raise QuotaExceeded(
             decision.code or "quota_exceeded",

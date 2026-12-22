@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+if [[ "$1" == "--autostart" ]]; then
+    [[ "${MUJOCO_AUTOSTART:-1}" == 1 ]] || exit 0
+    shift
+    mkdir -p "$HOME/.cache"
+    exec >"$HOME/.cache/mujoco-lab.log" 2>&1
+fi
+source /opt/ros/humble/setup.bash
+if [[ $# == 0 ]]; then
+    # One demo publisher per desktop. Custom model viewers are independent.
+    exec 9>"$HOME/.mujoco-arm.lock"
+    flock -n 9 || exit 0
+fi
+exec python3 -u /opt/mujoco-lab/arm.py "$@"

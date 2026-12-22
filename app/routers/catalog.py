@@ -17,7 +17,10 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_admin
 from ..db import get_db
-from ..models import Image, ImageVersion, ResourceProfile
+from ..image_policy import admit
+from ..models import Image, ImagePullTask, ImageVersion, ResourceProfile
+from ..registry_security import PolicyError
+from ..runtime_pulls import enqueue, target
 from ..schemas import (
     CatalogAvailableOut,
     ImageAvailabilityOut,
@@ -276,6 +279,8 @@ def update_image_version(version_id: uuid.UUID, body: ImageVersionUpdate, db: Se
     if row.status != "draft":
         raise HTTPException(409, "已发布/已停用的镜像版本不可修改，请创建新版本")
     changes = body.model_dump(exclude_unset=True)
+    if row.source == "registry" and changes.keys() & {"image_ref", "digest", "extras", "size_bytes"}:
+        raise HTTPException(409, "仓库版本的来源与摘要不可修改")
     for field, value in changes.items():
         if field in ("extras", "size_bytes"):
             setattr(row, field, value if value is not None else ({} if field == "extras" else 0))
@@ -296,6 +301,7 @@ def publish_image_version(version_id: uuid.UUID, db: Session = Depends(get_db)):
         return _version_out(row)
     if row.status != "draft":
         raise HTTPException(409, "只有草稿版本可以发布")
+    admit(db, row, publishing=True)
     row.status = "published"
     row.published_at = _now()
     db.add(row)
@@ -410,6 +416,23 @@ def delete_resource_profile(profile_id: uuid.UUID, db: Session = Depends(get_db)
 # ---------------------------------------------------------------------------
 
 
+@router.post("/versions/{version_id}/prewarm", status_code=202)
+def prewarm_version(version_id: uuid.UUID, node: str = "local", db: Session = Depends(get_db)):
+    target(db, node)
+    task = enqueue(db, _get_version(db, version_id), node)
+    db.commit()
+    return {"task_id": task.id, "status": task.status}
+
+
+@router.get("/image-pull-tasks/{task_id}")
+def get_pull_task(task_id: uuid.UUID, db: Session = Depends(get_db)):
+    task = db.get(ImagePullTask, task_id)
+    if task is None:
+        raise HTTPException(404, "任务不存在")
+    return {"status": task.status, "message": task.message, "node": task.node_key,
+            "attempts": task.attempts, "updated_at": task.updated_at}
+
+
 @router.get("/catalog/available", response_model=CatalogAvailableOut)
 def get_available_catalog(runtime_type: str | None = None, db: Session = Depends(get_db)):
     image_stmt = select(Image).where(Image.deleted_at.is_(None), Image.status == "published")
@@ -430,6 +453,10 @@ def get_available_catalog(runtime_type: str | None = None, db: Session = Depends
         )
     versions_by_image: dict[uuid.UUID, list[ImageVersion]] = {}
     for row in versions:
+        try:
+            admit(db, row)
+        except PolicyError:
+            continue
         versions_by_image.setdefault(row.image_id, []).append(row)
     profiles = list(
         db.scalars(
@@ -446,7 +473,7 @@ def get_available_catalog(runtime_type: str | None = None, db: Session = Depends
                 runtime_type=image.runtime_type,
                 versions=[_version_out(row) for row in versions_by_image.get(image.id, [])],
             )
-            for image in images
+            for image in images if image.id in versions_by_image
         ],
         profiles=[_profile_out(row) for row in profiles],
     )

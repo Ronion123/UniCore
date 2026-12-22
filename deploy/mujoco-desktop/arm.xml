@@ -1,0 +1,38 @@
+<mujoco model="ROS 2 | MuJoCo - Planar arm">
+  <compiler angle="radian"/>
+  <option timestep="0.002" integrator="implicitfast"/>
+  <statistic center="0.1 0 0.12" extent="1.1"/>
+  <visual>
+    <global azimuth="115" elevation="-42"/>
+    <quality shadowsize="1024" offsamples="2"/>
+  </visual>
+  <default>
+    <joint type="hinge" axis="0 0 1" damping="0.9" armature="0.02" range="-2.5 2.5"/>
+    <geom density="550" contype="0" conaffinity="0"/>
+    <position kp="36" kv="3" ctrlrange="-2.5 2.5"/>
+  </default>
+  <asset>
+    <texture name="tiles" type="2d" builtin="checker" rgb1=".14 .19 .25" rgb2=".19 .24 .30" width="256" height="256"/>
+    <material name="mat" texture="tiles" texrepeat="5 5" texuniform="true"/>
+  </asset>
+  <worldbody>
+    <light pos="0 -0.6 1.4" dir="0 .4 -1" diffuse=".8 .8 .8"/>
+    <geom type="plane" size="1.4 1.4 .1" material="mat"/>
+    <geom type="cylinder" pos="0 0 .055" size=".095 .055" rgba=".28 .33 .39 1"/>
+    <body name="upper_arm" pos="0 0 .14">
+      <joint name="shoulder"/>
+      <geom type="capsule" fromto="0 0 0 .34 0 0" size=".043" rgba=".92 .93 .95 1"/>
+      <geom type="cylinder" size=".06 .05" rgba=".12 .46 .78 1"/>
+      <body name="forearm" pos=".34 0 .065">
+        <joint name="elbow"/>
+        <geom type="capsule" fromto="0 0 0 .29 0 0" size=".032" rgba=".95 .51 .14 1"/>
+        <geom type="cylinder" size=".046 .043" rgba=".12 .46 .78 1"/>
+        <site name="tip" pos=".29 0 0" size=".038" rgba=".18 .92 .70 1"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="shoulder" joint="shoulder"/>
+    <position name="elbow" joint="elbow"/>
+  </actuator>
+</mujoco>

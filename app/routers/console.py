@@ -33,7 +33,7 @@ from ..schemas import NodeListOut, NodeOut
 
 router = APIRouter(prefix="/runtime", tags=["console"], dependencies=[Depends(require_admin)])
 
-INSTANCE_ACTIVE = ("queued", "scheduling", "creating", "starting", "running", "stopping")
+INSTANCE_ACTIVE = ("queued", "scheduling", "preparing_image", "creating", "starting", "running", "stopping")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -76,7 +76,7 @@ def get_overview(db: Session = Depends(get_db)):
         .join(SessionRow, Instance.session_id == SessionRow.id)
         .where(
             Instance.deleted_at.is_(None),
-            Instance.status.in_(("queued", "scheduling", "creating", "starting")),
+            Instance.status.in_(("queued", "scheduling", "preparing_image", "creating", "starting")),
         )
         .order_by(Instance.created_at.asc())
         .limit(8)
@@ -120,7 +120,7 @@ def get_overview(db: Session = Depends(get_db)):
             "running": inst_counts.get("running", 0),
             "stopped": inst_counts.get("stopped", 0),
             "failed": inst_counts.get("failed", 0),
-            "creating": sum(inst_counts.get(k, 0) for k in ("scheduling", "creating", "starting")),
+            "creating": sum(inst_counts.get(k, 0) for k in ("scheduling", "preparing_image", "creating", "starting")),
             "queued": inst_counts.get("queued", 0),
             "by_status": inst_counts,
         },

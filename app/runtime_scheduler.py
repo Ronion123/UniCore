@@ -21,6 +21,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .image_policy import instance_grant
+from .models import ImagePullTask, ImageVersion
+from .registry_security import PolicyError
+from .runtime_pulls import enqueue
 from .db import SessionLocal
 from .models import Instance, RuntimeNode, Session as SessionRow, TemplateRelease, Workspace
 from .runtime_agent_client import upsert_instance as agent_upsert_instance
@@ -351,7 +355,13 @@ def _dispatch(instance_id: uuid.UUID, candidate: NodeCandidate) -> str:
             _workspace_subdir(db, instance),
             _release_runtime_options(db, instance),
         )
+        ticket = instance_grant(db, instance, "create")
+        if ticket:
+            metadata["ticket"] = ticket
         result = agent_upsert_instance(metadata, endpoint=candidate.endpoint)
+        db.refresh(instance, with_for_update=True)
+        if instance.status != CREATING or instance.deleted_at:
+            return "skipped"
         now = _now()
         instance.status = str(result.get("status") or "starting")
         instance.started_at = now
@@ -383,7 +393,7 @@ def _dispatch_failed(instance_id: uuid.UUID, candidate: NodeCandidate, exc: Exce
     db = SessionLocal()
     try:
         instance = db.get(Instance, instance_id)
-        if instance is None:
+        if instance is None or instance.status != CREATING or instance.deleted_at:
             return
         instance.last_error = f"{type(exc).__name__}: {exc}"[:2000]
         record_event(
@@ -397,7 +407,7 @@ def _dispatch_failed(instance_id: uuid.UUID, candidate: NodeCandidate, exc: Exce
                 "error": str(exc)[:500],
             },
         )
-        if instance.placement_attempts >= max(1, settings.runtime_dispatch_max_attempts):
+        if isinstance(exc, PolicyError) or instance.placement_attempts >= max(1, settings.runtime_dispatch_max_attempts):
             request = _request(instance)
             release(db, instance.node_id, request.cpu, request.memory_mb)
             instance.node_id = None
@@ -492,7 +502,15 @@ def run_once() -> dict[str, int | str]:
     db = SessionLocal()
     try:
         recovered = recover_stale(db)
-        instance = claim_next(db)
+        instance = db.scalar(
+            select(Instance).join(ImagePullTask, ImagePullTask.id == Instance.pull_task_id)
+            .where(Instance.status == "preparing_image", Instance.deleted_at.is_(None),
+                   ImagePullTask.status.in_(("succeeded", "failed")))
+            .with_for_update(of=Instance, skip_locked=True).limit(1)
+        )
+        prepared = instance is not None
+        if not prepared:
+            instance = claim_next(db)
         if instance is None:
             db.rollback()
             return {"recovered": recovered, "result": "idle"}
@@ -502,6 +520,25 @@ def run_once() -> dict[str, int | str]:
             db.rollback()
             return {"recovered": recovered, "result": "waiting"}
         instance.node_id = candidate.id
+        if instance.image_digest:
+            task = db.get(ImagePullTask, instance.pull_task_id) if prepared else None
+            try:
+                if task and task.status == "failed":
+                    raise PolicyError(task.message or "镜像拉取失败")
+                if not task or task.node_key != candidate.name:
+                    task = enqueue(db, db.get(ImageVersion, instance.image_version_id), candidate.name)
+                    instance.pull_task_id = task.id
+                    instance.status = "preparing_image"
+                    record_event(db, instance.id, "prepare_image", {"task": str(task.id)})
+                    db.commit()
+                    return {"recovered": recovered, "result": "preparing_image"}
+                record_event(db, instance.id, "image_ready", {"result": task.message, "task": str(task.id)})
+            except PolicyError as exc:
+                instance.status = CREATING
+                instance.scheduled_at = _now()
+                db.commit()
+                _dispatch_failed(instance.id, candidate, exc)
+                return {"recovered": recovered, "result": "failed"}
         instance.scheduled_at = _now()
         instance.status = CREATING
         instance.placement_attempts = int(instance.placement_attempts or 0) + 1

@@ -1,0 +1,91 @@
+name: uc-harbor-lab
+services:
+  pg:
+    restart: unless-stopped
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_USER: uclab
+      POSTGRES_DB: uclab
+    volumes:
+      - labdb:/var/lib/postgresql/data
+      - ../../db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U uclab"]
+      interval: 3s
+      retries: 20
+      timeout: 3s
+  agent:
+    restart: unless-stopped
+    image: unicore/api:local
+    command: uvicorn app.runtime_agent.main:app --host 0.0.0.0 --port 8100 --no-access-log
+    environment:
+      RUNTIME_AGENT_TOKEN: ${RUNTIME_AGENT_TOKEN:?}
+      RUNTIME_ACCESS_SECRET: ${RUNTIME_ACCESS_SECRET:?}
+      RUNTIME_NETWORK: uc-harbor-lab-runtime
+      RUNTIME_AGENT_ID: uc-harbor-lab
+      RUNTIME_ISOLATE_NETWORKS: "true"
+      RUNTIME_FRAME_ORIGINS: ${RUNTIME_FRAME_ORIGINS:-https://192.168.22.244:18443,https://192.168.22.244:18445}
+      RUNTIME_MANAGED_LABEL: com.unicore.lab.managed
+      RUNTIME_DATA_DIR: /runtime-data
+      RUNTIME_HOST_DATA_DIR: /data/uc-harbor-lab/workspaces
+      RUNTIME_WORKSPACE_VOLUME_HELPER_IMAGE: ""
+      REGISTRY_CA_FILE: /private/ca.crt
+      REGISTRY_PULL_FILE: /private/pull.json
+      REGISTRY_VERIFY_FILE: /private/verify.key
+      REGISTRY_STRICT: "true"
+    volumes:
+      - ../../app:/app/app:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/uc-harbor-lab/workspaces:/runtime-data
+      - /data/uc-private/ca.crt:/private/ca.crt:ro
+      - /data/uc-private/pull.json:/private/pull.json:ro
+      - /data/uc-private/verify.key:/private/verify.key:ro
+  control:
+    restart: unless-stopped
+    image: unicore/api:local
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://uclab:${POSTGRES_PASSWORD:?}@pg:5432/uclab
+      RUNTIME_ENABLED: "true"
+      RUNTIME_SCHEDULER_ENABLED: "true"
+      RUNTIME_SCHEDULER_WORKERS: 2
+      RUNTIME_MAINTENANCE_SECONDS: 10
+      RUNTIME_RECONCILE_GRACE_SECONDS: 30
+      RUNTIME_AGENT_URL: http://agent:8100
+      RUNTIME_AGENT_TOKEN: ${RUNTIME_AGENT_TOKEN:?}
+      RUNTIME_ACCESS_SECRET: ${RUNTIME_ACCESS_SECRET:?}
+      RUNTIME_ADMIN_TOKEN: ${RUNTIME_ADMIN_TOKEN:?}
+      PUBLIC_BASE: https://192.168.22.244:18444
+      CONSOLE_AGENT_BASE: https://192.168.22.244:18444
+      CORS_ALLOW_ORIGINS: https://192.168.22.244:18443
+      REGISTRY_CA_FILE: /private/ca.crt
+      REGISTRY_KEY_FILE: /private/keys.json
+      REGISTRY_SIGNING_FILE: /private/sign.key
+      REGISTRY_STRICT: "true"
+    volumes:
+      - ../../app:/app/app:ro
+      - /data/uc-private/ca.crt:/private/ca.crt:ro
+      - /data/uc-private/keys.json:/private/keys.json:ro
+      - /data/uc-private/sign.key:/private/sign.key:ro
+  gateway:
+    restart: unless-stopped
+    image: goharbor/nginx-photon:v2.16.0
+    user: "0:0"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+    depends_on: [agent, control]
+    ports: ["192.168.22.244:18443:8443", "192.168.22.244:18444:8444", "192.168.22.244:18445:8445"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../unicore-web/dist:/site:ro
+      - /data/uc-private/harbor.key:/tls/server.key:ro
+      - /data/uc-private/harbor.crt:/tls/server.crt:ro
+      - /data/uc-private/admin.conf:/tls/admin.conf:ro
+volumes:
+  labdb: {}

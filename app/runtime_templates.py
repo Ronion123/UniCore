@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.orm import Session
 
+from .image_policy import admit
 from .models import (
     Image,
     ImageVersion,
@@ -236,6 +237,7 @@ def publish_release(db: Session, release_id: uuid.UUID) -> TemplateRelease:
         return row
     if row.status != "draft":
         raise TemplateError("只有草稿版本可以发布", status_code=409)
+    admit(db, db.get(ImageVersion, row.image_version_id), release=row)
     row.status = "published"
     row.published_at = _now()
     db.add(row)
@@ -346,7 +348,7 @@ def resolve_release(
     else:
         raise TemplateError("缺少模板标识", status_code=422)
 
-    if template.deleted_at is not None or template.status == "draft":
+    if template.deleted_at is not None or template.status != "published":
         raise TemplateError("模板尚未发布", status_code=422)
     if platform_id is not None and not is_authorized(db, template.id, platform_id):
         raise TemplateError("模板未授权给该平台", status_code=403)

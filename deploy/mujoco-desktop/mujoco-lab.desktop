@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MuJoCo ROS 2 Lab
+Name[zh_CN]=MuJoCo 机械臂实训
+Comment=Run the two-joint ROS 2 arm in MuJoCo
+Exec=/usr/local/bin/mujoco-lab
+Icon=applications-science
+Terminal=false
+Categories=Education;Science;Robotics;

@@ -44,7 +44,8 @@ def _release_out(row) -> TemplateReleaseOut:
 
 def _template_out(db: Session, template: Template) -> TemplateOut:
     releases = list_releases(db, template.id)
-    latest = next((row for row in releases if row.status == "published"), None)
+    latest = max((row for row in releases if row.status == "published"),
+                 key=lambda row: row.published_at or row.created_at, default=None)
     auths = list_authorizations(db, template.id)
     return TemplateOut(
         id=template.id,

@@ -92,6 +92,17 @@ def test_rs256_requires_iss_and_sub(keys):
         verify_jwt_rs256(token, [("k1", pem)])
 
 
+@pytest.mark.parametrize("invalid", [
+    {"sub": 42}, {"sub": "  "}, {"sub": "x" * 101}, {"sub": "x\x00y"},
+    {"exp": float("nan")}, {"exp": float("inf")}, {"iat": True}, {"iat": "123"},
+])
+def test_reject_invalid_subject_and_timestamps(keys, invalid):
+    private, pem, _ = keys
+    claims = {"iss": "school", "sub": "student", "exp": int(time.time()) + 60}
+    with pytest.raises(JwtError):
+        verify_jwt_rs256(_sign(private, claims | invalid), [("k1", pem)])
+
+
 def test_webhook_signature_roundtrip():
     body = b'{"event":"session.ready","session_no":"S1"}'
     header = sign_webhook("whsec_test", 1_700_000_000, body)

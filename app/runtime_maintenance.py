@@ -29,7 +29,7 @@ from .runtime_webhooks import enqueue_for_session
 
 logger = logging.getLogger("unicore.maintenance")
 
-ACTIVE_STATUSES = ("queued", "scheduling", "creating", "starting", "running", "stopping")
+ACTIVE_STATUSES = ("queued", "scheduling", "preparing_image", "creating", "starting", "running", "stopping")
 
 
 def _instance_endpoint(db, instance) -> str | None:
@@ -110,7 +110,7 @@ def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
         select(Instance)
         .where(
             Instance.deleted_at.is_(None),
-            Instance.status.in_(ACTIVE_STATUSES),
+            Instance.status.in_((*ACTIVE_STATUSES, "stopped")),
             Instance.ttl_paused.is_(False),
             Instance.expires_at.is_not(None),
             Instance.expires_at <= now,
@@ -129,7 +129,8 @@ def reap_expired(db, *, limit: int = 100) -> dict[str, Any]:
             logger.warning("TTL cleanup failed instance=%s: %s", instance.id, exc)
         # Even when the Agent is temporarily unavailable, do not keep the row
         # active forever; reconciliation can clean a leaked container later.
-        _release_allocation(db, instance)
+        if instance.status != "stopped":
+            _release_allocation(db, instance)
         instance.status = "expired"
         instance.stopped_at = now
         record_event(db, instance.id, "expire", {"reason": "ttl"})
@@ -147,7 +148,7 @@ def reconcile(db) -> dict[str, Any]:
 
     - active DB row without container -> failed；
     - container stopped/failed while DB says running -> 更新 DB；
-    - managed container whose instance is deleted/stopped/absent -> 删除孤儿。
+    - managed container whose instance is deleted/expired/absent -> 删除孤儿。
 
     单机模式只对默认 Agent 做一次；多节点模式按 runtime_node 逐台对账，
     遗留实例（node_id IS NULL）仍走默认 Agent。
@@ -217,14 +218,13 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
         if instance.status not in ACTIVE_STATUSES:
             continue
         # 排队/调度中的实例还没有容器，不能按"容器不存在"判失败
-        if instance.status in ("queued", "scheduling"):
+        if instance.status in ("queued", "scheduling", "preparing_image", "creating"):
             continue
         agent_state = agent_by_id.get(str(instance.id))
         if agent_state is None:
             if now - instance.created_at < grace:
                 continue
-            # 只对"已经运行过"的实例做丢失重建；creating/starting 由调度器的
-            # dispatch 超时逻辑处理，避免创建过程中短暂看不到容器而误重建。
+            # creating 由调度器处理超时。只重建已经运行过的实例。
             if instance.status != "running":
                 _release_allocation(db, instance)
                 instance.status = "failed"
@@ -266,7 +266,10 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
             continue
         next_status = str(agent_state.get("status") or "")
         if next_status in ("stopped", "failed") and instance.status != next_status:
+            owner = instance.node_id
             _release_allocation(db, instance)
+            if next_status == "stopped":
+                instance.node_id = owner
             instance.status = next_status
             instance.stopped_at = now
             instance.last_error = f"Agent 对账（{label}）：容器状态 {next_status}"
@@ -284,6 +287,10 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
     for instance_id in agent_by_id:
         db_instance = db_by_id.get(instance_id)
         if db_instance is not None and db_instance.status in ACTIVE_STATUSES:
+            continue
+        # 已停止的会话仍可启动，保留对应的已停止容器直到释放或 TTL 到期。
+        if (db_instance is not None and db_instance.status == "stopped"
+                and agent_by_id[instance_id].get("status") == "stopped"):
             continue
         # 默认 Agent / 单机模式可能看到整个 Docker daemon 的容器；
         # 不能把已归属其它节点的实例当孤儿删掉。

@@ -17,7 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Platform, Session as SessionRow, Template, TemplateRelease
+from ..image_policy import admit
+from ..models import ImageVersion, Instance, Platform, Session as SessionRow, Template, TemplateRelease
+from ..registry_security import PolicyError
 from ..runtime_platforms import (
     PlatformAuth,
     PlatformError,
@@ -29,12 +31,11 @@ from ..runtime_platforms import (
     save_idempotency,
     snapshot_for_platform,
 )
-from ..runtime_quota import QuotaExceeded
+from ..runtime_quota import QuotaExceeded, decide_quota, limits_from_settings, snapshot_for_actor
 from ..runtime_sessions import (
     SessionError,
     create_session,
     delete_session,
-    get_session_row,
     issue_access,
     restart_session,
     session_instances,
@@ -44,7 +45,6 @@ from ..runtime_sessions import (
 from ..runtime_templates import (
     TemplateError,
     is_authorized,
-    list_releases,
     list_templates,
     resolve_release,
 )
@@ -73,6 +73,7 @@ _SESSION_STATUS = {
     "failed": "FAILED",
 }
 _INSTANCE_STATUS = {
+    "preparing_image": "CREATING",
     "queued": "CREATING",
     "scheduling": "CREATING",
     "creating": "CREATING",
@@ -107,8 +108,13 @@ def _map_exc(exc: Exception) -> HTTPException:
         )
     if isinstance(exc, PlatformError):
         return _err(exc.status_code, exc.code or "UC-4010", str(exc))
+    if isinstance(exc, PolicyError):
+        return _err(403, "UC-4030", "镜像或仓库已停用或未获准使用")
+    if isinstance(exc, SessionError) and exc.status_code >= 500:
+        return _err(502, "UC-5020", "运行节点暂时不可用")
     if isinstance(exc, (SessionError, TemplateError)):
-        return _err(exc.status_code, "UC-4000", str(exc))
+        code = {403: "UC-4030", 404: "UC-4040", 409: "UC-4090", 422: "UC-4220"}
+        return _err(exc.status_code, code.get(exc.status_code, "UC-4000"), str(exc))
     return _err(getattr(exc, "status_code", 500), "UC-5000", str(exc))
 
 
@@ -126,17 +132,23 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _own_session(db: Session, platform: Platform, session_no: str) -> SessionRow:
-    row = db.scalar(
-        select(SessionRow).where(
-            SessionRow.session_no == session_no,
-            SessionRow.platform_id == platform.id,
-            SessionRow.deleted_at.is_(None),
-        )
+def _own_session(db: Session, auth: PlatformAuth, session_no: str, *, lock=False) -> SessionRow:
+    stmt = select(SessionRow).where(
+        SessionRow.session_no == session_no,
+        SessionRow.platform_id == auth.platform.id,
+        SessionRow.external_user_id == auth.claims["sub"],
+        SessionRow.deleted_at.is_(None),
     )
+    row = db.scalar(stmt.with_for_update() if lock else stmt)
     if row is None:
         raise _err(404, "UC-4040", "会话不存在")
     return row
+
+
+def _check_grant(db, auth, session):
+    release = db.get(TemplateRelease, session.template_release_id) if session.template_release_id else None
+    if not release or not is_authorized(db, release.template_id, auth.platform.id):
+        raise _err(403, "UC-4030", "平台未获模板授权")
 
 
 def _session_out(db: Session, session: SessionRow) -> PlatformSessionOut:
@@ -196,17 +208,17 @@ def create_platform_session(
         db.rollback()
         raise _map_exc(exc) from exc
     if existing_no is not None:
-        try:
-            existing = _own_session(db, platform, existing_no)
-        except HTTPException:
-            existing = None
-        if existing is not None:
-            instances = session_instances(db, existing)
-            return PlatformSessionAccepted(
-                session_no=existing.session_no,
-                instance_no=instances[0].instance_no if instances else "",
-                status=_SESSION_STATUS.get(existing.status, existing.status.upper()),
-            )
+        existing = _own_session(db, auth, existing_no)
+        # Retain the original instance number on replay even after a soft delete.
+        instance_no = db.scalar(
+            select(Instance.instance_no).where(Instance.session_id == existing.id)
+            .order_by(Instance.created_at).limit(1)
+        )
+        return PlatformSessionAccepted(
+            session_no=existing.session_no,
+            instance_no=instance_no or "",
+            status=_SESSION_STATUS.get(existing.status, existing.status.upper()),
+        )
 
     override = body.resource_override
     try:
@@ -224,7 +236,7 @@ def create_platform_session(
         )
         save_idempotency(db, platform.id, idempotency_key or "", session.session_no, payload_hash)
         db.commit()
-    except (SessionError, TemplateError, PlatformQuotaError, QuotaExceeded, PlatformError) as exc:
+    except (SessionError, TemplateError, PolicyError, PlatformQuotaError, QuotaExceeded, PlatformError) as exc:
         db.rollback()
         raise _map_exc(exc) from exc
     except Exception:
@@ -245,82 +257,79 @@ def get_platform_session(
     auth: PlatformAuth = Depends(require_platform),
     db: Session = Depends(get_db),
 ):
-    session = _own_session(db, auth.platform, session_no)
+    session = _own_session(db, auth, session_no)
     return _session_out(db, session)
+
+
+def _change_session(db, auth, session_no, operation, key, *, retain_workspace=True):
+    digest = request_hash({"action": operation, "session": session_no, "subject": auth.claims["sub"],
+                           "retain_workspace": retain_workspace})
+    try:
+        previous = check_idempotency(db, auth.platform.id, key or "", digest)
+        session = _own_session(db, auth, session_no, lock=True)
+        if not previous:
+            actor = f"platform:{auth.platform.code}"
+            if operation == "delete":
+                if session.status != "closed":
+                    delete_session(db, session_no, purge_workspace=not retain_workspace, actor=actor, commit=False)
+            else:
+                if session.status in ("closed", "expired", "failed"):
+                    raise _err(409, "UC-4090", "会话已结束")
+                if operation != "stop":
+                    _check_grant(db, auth, session)
+                if operation == "restart" and not any(i.status == "running" for i in session_instances(db, session)):
+                    raise _err(409, "UC-4090", "重启需要已运行的实例")
+                handler = {"start": start_session, "stop": stop_session, "restart": restart_session}[operation]
+                handler(db, session_no, actor=actor, commit=False)
+            save_idempotency(db, auth.platform.id, key or "", session_no, digest)
+            db.commit()
+        if operation == "delete":
+            return PlatformDeleteOut(session_no=session_no, status="CLOSED")
+        return _session_out(db, session)
+    except (SessionError, TemplateError, PolicyError, PlatformError, PlatformQuotaError, QuotaExceeded) as exc:
+        db.rollback()
+        raise _map_exc(exc) from exc
 
 
 @router.post("/sessions/{session_no}/start", response_model=PlatformSessionOut)
 def start_platform_session(
     session_no: str,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     auth: PlatformAuth = Depends(require_platform),
     db: Session = Depends(get_db),
 ):
-    try:
-        _own_session(db, auth.platform, session_no)
-        session = start_session(db, session_no, actor=f"platform:{auth.platform.code}")
-    except HTTPException:
-        raise
-    except (SessionError, PlatformQuotaError, QuotaExceeded) as exc:
-        db.rollback()
-        raise _map_exc(exc) from exc
-    return _session_out(db, session)
+    return _change_session(db, auth, session_no, "start", idempotency_key)
 
 
 @router.post("/sessions/{session_no}/stop", response_model=PlatformSessionOut)
 def stop_platform_session(
     session_no: str,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     auth: PlatformAuth = Depends(require_platform),
     db: Session = Depends(get_db),
 ):
-    try:
-        _own_session(db, auth.platform, session_no)
-        session = stop_session(db, session_no, actor=f"platform:{auth.platform.code}")
-    except HTTPException:
-        raise
-    except SessionError as exc:
-        db.rollback()
-        raise _map_exc(exc) from exc
-    return _session_out(db, session)
+    return _change_session(db, auth, session_no, "stop", idempotency_key)
 
 
 @router.post("/sessions/{session_no}/restart", response_model=PlatformSessionOut)
 def restart_platform_session(
     session_no: str,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     auth: PlatformAuth = Depends(require_platform),
     db: Session = Depends(get_db),
 ):
-    try:
-        _own_session(db, auth.platform, session_no)
-        session = restart_session(db, session_no, actor=f"platform:{auth.platform.code}")
-    except HTTPException:
-        raise
-    except SessionError as exc:
-        db.rollback()
-        raise _map_exc(exc) from exc
-    return _session_out(db, session)
+    return _change_session(db, auth, session_no, "restart", idempotency_key)
 
 
 @router.delete("/sessions/{session_no}", response_model=PlatformDeleteOut, status_code=202)
 def delete_platform_session(
     session_no: str,
     retain_workspace: bool = Query(default=True),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     auth: PlatformAuth = Depends(require_platform),
     db: Session = Depends(get_db),
 ):
-    try:
-        _own_session(db, auth.platform, session_no)
-        delete_session(
-            db,
-            session_no,
-            purge_workspace=not retain_workspace,
-            actor=f"platform:{auth.platform.code}",
-        )
-    except HTTPException:
-        raise
-    except SessionError as exc:
-        db.rollback()
-        raise _map_exc(exc) from exc
-    return PlatformDeleteOut(session_no=session_no, status="CLOSED")
+    return _change_session(db, auth, session_no, "delete", idempotency_key, retain_workspace=retain_workspace)
 
 
 @router.get("/sessions/{session_no}/access", response_model=PlatformAccessOut)
@@ -331,7 +340,15 @@ def platform_session_access(
     db: Session = Depends(get_db),
 ):
     try:
-        _own_session(db, auth.platform, session_no)
+        session = _own_session(db, auth, session_no)
+        _check_grant(db, auth, session)
+        rows = session_instances(db, session)
+        if session.status != "active":
+            raise _err(409, "UC-4090", "会话尚未就绪或已结束")
+        if rows and rows[0].access_mode == "none" and (not instance_no or rows[0].instance_no == instance_no):
+            if rows[0].status != "running":
+                raise _err(409, "UC-4090", "实例未运行")
+            return PlatformAccessOut(session_no=session_no, entries=[])
         payload = issue_access(db, session_no, instance_no=instance_no)
     except HTTPException:
         raise
@@ -342,7 +359,7 @@ def platform_session_access(
         entries=[
             PlatformAccessEntry(
                 instance_no=str(payload["instance_no"]),
-                kind="desktop",
+                kind=payload["kind"],
                 url=str(payload["url"]),
                 ticket_expires_at=payload["expires_at"],
             )
@@ -355,19 +372,17 @@ def platform_session_access(
 # ---------------------------------------------------------------------------
 
 
-def _published_release(db: Session, template: Template) -> TemplateRelease | None:
-    releases = list_releases(db, template.id)
-    return next((row for row in releases if row.status == "published"), None)
-
-
 def _authorized_templates(db: Session, platform: Platform) -> list[tuple[Template, TemplateRelease]]:
     result: list[tuple[Template, TemplateRelease]] = []
     for template in list_templates(db):
         if template.status != "published" or not is_authorized(db, template.id, platform.id):
             continue
-        release = _published_release(db, template)
-        if release is not None:
-            result.append((template, release))
+        try:
+            _, release = resolve_release(db, template_id=template.id, platform_id=platform.id)
+            admit(db, db.get(ImageVersion, release.image_version_id), release=release)
+        except (TemplateError, PolicyError):
+            continue
+        result.append((template, release))
     return result
 
 
@@ -394,7 +409,7 @@ def list_platform_templates(
                     allow_reset=release.allow_reset,
                 ),
                 allow_reset=release.allow_reset,
-                access_kinds=["desktop"] if release.runtime_class == "interactive_desktop" else [],
+                access_kinds={"http": ["web"], "vnc": ["desktop"], "none": []}[release.access_mode],
             )
         )
     return PlatformTemplateListOut(items=items, total=len(items))
@@ -412,6 +427,7 @@ def platform_availability(
     max_sessions = quota.max_sessions if quota else 100
     max_desktops = quota.max_desktops if quota else 50
     max_headless = quota.max_headless if quota else 100
+    actor_snapshot = snapshot_for_actor(db, auth.claims["sub"], platform.id)
     unused = snapshot.sessions < max_sessions if max_sessions else True
 
     templates: list[PlatformAvailabilityTemplate] = []
@@ -426,6 +442,13 @@ def platform_availability(
             can_create, reason = False, f"平台桌面并发上限 {max_desktops} 已满"
         elif release.runtime_class != "interactive_desktop" and max_headless and snapshot.headless >= max_headless:
             can_create, reason = False, f"平台无头并发上限 {max_headless} 已满"
+        elif quota and quota.max_cpu and snapshot.cpu + release.cpu > quota.max_cpu:
+            can_create, reason = False, "平台 CPU 配额不足"
+        elif quota and quota.max_memory_mb and snapshot.memory_mb + release.memory_mb > quota.max_memory_mb:
+            can_create, reason = False, "平台内存配额不足"
+        if can_create:
+            decision = decide_quota(actor_snapshot, limits_from_settings(), release.runtime_class)
+            can_create, reason = decision.allowed, decision.message or None
         templates.append(
             PlatformAvailabilityTemplate(template_code=template.code, can_create=can_create, reason=reason)
         )
@@ -438,5 +461,7 @@ def platform_availability(
             "desktops_max": max_desktops,
             "headless_used": snapshot.headless,
             "headless_max": max_headless,
+            "cpu_used": snapshot.cpu, "cpu_max": quota.max_cpu if quota else 0,
+            "memory_mb_used": snapshot.memory_mb, "memory_mb_max": quota.max_memory_mb if quota else 0,
         },
     )

@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import re
+import shutil
 import ssl
 from contextlib import asynccontextmanager, suppress
 from typing import Any
@@ -20,11 +22,12 @@ from typing import Any
 import httpx
 import websockets
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.websockets import WebSocketDisconnect
 
 from ..config import settings
+from ..registry_security import PolicyError
 from ..runtime_security import AccessTokenError, verify_access_token
 from .heartbeat import heartbeat_loop
 from .service import (
@@ -89,6 +92,11 @@ def _call(fn, *args, **kwargs) -> Any:
 # ---------------------------------------------------------------------------
 
 
+@app.exception_handler(PolicyError)
+async def admission_error(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=403)
+
+
 @app.get("/healthz")
 def healthz():
     try:
@@ -148,11 +156,27 @@ def check_image(ref: str, _: None = Depends(require_agent_token)):
         raise HTTPException(exc.status_code, str(exc)) from exc
 
 
-@app.post("/v1/images/pull")
-def pull_image(ref: str, _: None = Depends(require_agent_token)):
+@app.get("/v1/images/probe")
+def probe_image(ref: str, _: None = Depends(require_agent_token)):
     service = _service_or_503()
     try:
-        return service.pull_image(ref)
+        if not service.client.ping():
+            raise HTTPException(503, "Docker 不可用")
+        service.private_auth(ref, probe=True)
+        result = service.check_image(ref)
+        if result["exists"]:
+            service._validate_private_image(ref, service.client.images.get(ref))
+        result["data_free_bytes"] = shutil.disk_usage(service.root).free
+        return result
+    except RuntimeAgentServiceError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@app.post("/v1/images/pull")
+def pull_image(ref: str, task_id: str | None = None, x_image_grant: str | None = Header(default=None), _: None = Depends(require_agent_token)):
+    service = _service_or_503()
+    try:
+        return service.pull_image(ref, x_image_grant, task_id)
     except RuntimeAgentServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
 
@@ -172,8 +196,8 @@ async def upsert_instance(
     service = _service_or_503()
     try:
         meta = AgentInstanceMeta.model_validate_json(metadata)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(422, f"invalid metadata: {exc}") from exc
+    except Exception:  # noqa: BLE001
+        raise HTTPException(422, "实例元数据无效") from None
     if meta.instance_id != instance_id:
         raise HTTPException(422, "metadata.instance_id 与 URL 不一致")
     try:
@@ -201,9 +225,10 @@ def get_instance(instance_id: str, _: None = Depends(require_agent_token)):
 
 
 @app.post("/v1/instances/{instance_id}/start")
-def start_instance(instance_id: str, _: None = Depends(require_agent_token)):
+def start_instance(instance_id: str, x_image_grant: str | None = Header(default=None), _: None = Depends(require_agent_token)):
     service = _service_or_503()
     try:
+        service.authorize_existing(instance_id, "start", x_image_grant)
         return service.start(instance_id)
     except RuntimeAgentServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
@@ -219,9 +244,10 @@ def stop_instance(instance_id: str, _: None = Depends(require_agent_token)):
 
 
 @app.post("/v1/instances/{instance_id}/restart")
-def restart_instance(instance_id: str, _: None = Depends(require_agent_token)):
+def restart_instance(instance_id: str, x_image_grant: str | None = Header(default=None), _: None = Depends(require_agent_token)):
     service = _service_or_503()
     try:
+        service.authorize_existing(instance_id, "restart", x_image_grant)
         return service.restart(instance_id)
     except RuntimeAgentServiceError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
@@ -378,6 +404,13 @@ def delete_path(
 # ---------------------------------------------------------------------------
 
 
+def _frame_policy() -> str:
+    origins = [item.strip() for item in settings.runtime_frame_origins.split(",") if item.strip()]
+    if not all(re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?", o) for o in origins):
+        raise HTTPException(503, "嵌入来源配置无效")
+    return " ".join(["frame-ancestors 'self'", *origins])
+
+
 def _vnc_upstream(instance_id: str, token: str) -> tuple[str, int]:
     try:
         verify_access_token(token, instance_id, settings.runtime_access_secret)
@@ -417,14 +450,15 @@ async def vnc_http(request: Request, instance_id: str, token: str, path: str = "
         if key.lower()
         not in {
             "content-length",
-            "content-encoding",
             "transfer-encoding",
             "connection",
             "x-frame-options",
+            "content-security-policy",
+            "referrer-policy",
         }
     }
     response_headers["Referrer-Policy"] = "no-referrer"
-    response_headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+    response_headers["Content-Security-Policy"] = _frame_policy()
 
     async def close_upstream() -> None:
         await response.aclose()
@@ -560,13 +594,18 @@ async def web_http(request: Request, instance_id: str, token: str, path: str = "
     }
     for key, value in response.headers.multi_items():
         lk = key.lower()
-        if lk in skip:
+        if lk in skip or lk == "referrer-policy":
             continue
+        if lk == "content-security-policy":
+            value = "; ".join(d for d in value.split(";") if not d.strip().lower().startswith("frame-ancestors"))
+            if not value.strip():
+                continue
         # 把上游绝对路径（Location: /...）改写到 /web 前缀下
         if lk == "location" and value.startswith("/") and not value.startswith(public_prefix):
             value = public_prefix + value
         response_headers.append((key, value))
     response_headers.append(("Referrer-Policy", "no-referrer"))
+    response_headers.append(("Content-Security-Policy", _frame_policy()))
 
     async def close_upstream() -> None:
         await response.aclose()

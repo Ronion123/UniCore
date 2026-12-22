@@ -1,17 +1,17 @@
 openapi: 3.1.0
 info:
   title: UniCore · 业务平台开放 API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     业务平台（teachos / embodied-sim / adp / iap）调用 UniCore 的唯一入口。
-    实现状态：**批 3 已实现**（模板层、平台 RS256 验签、会话生命周期、访问入口、可用性、回调）。
+    第四阶段已在 192.168.22.244 隔离部署验收。请求由业务后端发出，每个用户只能操作所属平台下自己的会话。
 
     ## 三条硬约束
     1. **只持有 `session_no` 与 `template_code`**——响应中不出现 `container_id`、`vmid`、
        `node_ip`、`vnc_port`、`image_digest`；这些是 UniCore 内部实现。
     2. **认证用平台私钥签发的 RS256 JWT**，UniCore 用登记的公钥验签；
        `iss` = 平台 code，`sub` = 外部用户 ID；平台不能获得管理员权限。
-    3. **写操作带 `Idempotency-Key`**，24h 内同键同内容返回同一会话；同键不同内容 → 409。
+    3. **写操作推荐带 `Idempotency-Key`**。同一平台内 24h 有效，重试返回同一会话的当前状态。不同操作、用户或载荷需换键，否则返回 409。
 
     ## 错误响应格式（当前实现）
     FastAPI 默认包络：`{"detail": {"code": "...", "message": "..."}}`；
@@ -28,14 +28,14 @@ info:
 
     ## 回调（UniCore → 业务平台）
     `POST {callback_url}`，头 `X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`，
-    `X-Request-Id: <event_id>`；2xx 成功；失败按 10s/30s/2m/10m/30m/2h 退避重试 6 次后置 failed。
+    `X-Request-Id: <event_id>`；2xx 成功；默认最多投递 6 次，失败后分别等待 10 秒、30 秒、2 分钟、10 分钟、30 分钟。
     事件：`session.ready` / `session.failed` / `session.expired`。平台按 `event_id` 幂等。
 servers:
   - url: '{baseUrl}/api/v1'
     description: 业务平台 API
     variables:
       baseUrl:
-        default: http://127.0.0.1:8000
+        default: https://192.168.22.244:18445
 security:
   - platformJwt: []
 tags:
@@ -68,7 +68,7 @@ paths:
               minimal:
                 summary: 最小请求
                 value:
-                  template_code: ros2-jazzy-basic
+                  template_code: ros2-humble-mujoco-vnc
                   session_name: ROS2 机器人实训
                   external_ref:
                     course_id: c_001
@@ -110,6 +110,10 @@ paths:
                 $ref: '#/components/schemas/Session'
         '404':
           $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     delete:
       tags: [sessions]
       summary: 释放会话
@@ -117,6 +121,7 @@ paths:
       operationId: deleteSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
+        - $ref: '#/components/parameters/IdempotencyKey'
         - name: retain_workspace
           in: query
           schema:
@@ -131,6 +136,14 @@ paths:
                 $ref: '#/components/schemas/SessionDeleted'
         '404':
           $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
 
   /sessions/{session_no}/start:
     post:
@@ -139,7 +152,7 @@ paths:
       operationId: startSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
-        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: 会话状态
@@ -149,6 +162,16 @@ paths:
                 $ref: '#/components/schemas/Session'
         '409':
           $ref: '#/components/responses/Conflict'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /sessions/{session_no}/stop:
     post:
@@ -157,7 +180,7 @@ paths:
       operationId: stopSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
-        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: 会话状态
@@ -167,6 +190,14 @@ paths:
                 $ref: '#/components/schemas/Session'
         '409':
           $ref: '#/components/responses/Conflict'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
 
   /sessions/{session_no}/restart:
     post:
@@ -175,7 +206,7 @@ paths:
       operationId: restartSession
       parameters:
         - $ref: '#/components/parameters/SessionNo'
-        - $ref: '#/components/parameters/IdempotencyKeyRequired'
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: 会话状态
@@ -183,13 +214,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
 
   /sessions/{session_no}/access:
     get:
       tags: [sessions]
-      summary: 获取访问入口与一次性凭证
+      summary: 获取短期访问入口
       description: |
-        返回浏览器可用的桌面入口。票据是短时凭证（默认 15 分钟），平台不得缓存或长期持有。
+        返回桌面或 Web 入口，无入口实例返回空数组。签名链接默认有效 15 分钟，有效期内可重放，禁止记录或缓存。
       operationId: getSessionAccess
       parameters:
         - $ref: '#/components/parameters/SessionNo'
@@ -208,6 +249,10 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /templates:
     get:
@@ -215,11 +260,6 @@ paths:
       summary: 查询本平台有权使用的模板
       description: 只返回已授权 + 已发布的模板；release 级信息，不含 digest。
       operationId: listTemplates
-      parameters:
-        - name: page
-          $ref: '#/components/parameters/Page'
-        - name: page_size
-          $ref: '#/components/parameters/PageSize'
       responses:
         '200':
           description: 模板列表
@@ -227,6 +267,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplateList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /resources/availability:
     get:
@@ -246,6 +290,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Availability'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+webhooks:
+  sessionEvent:
+    post:
+      operationId: receiveSessionEvent
+      summary: 业务平台接收会话事件
+      security: []
+      parameters:
+        - name: X-UniCore-Signature
+          in: header
+          required: true
+          schema: {type: string}
+          description: 先用 webhook_secret 对时间戳、点和原始请求体进行 HMAC-SHA256 验签
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema: {type: string}
+          description: 与 event_id 相同，按此值去重
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallbackEvent'
+      responses:
+        '2XX':
+          description: 已可靠接收
+        '503':
+          description: 暂不可用，请重试
 
 components:
   securitySchemes:
@@ -269,35 +346,14 @@ components:
       required: false
       schema:
         type: string
-      description: 幂等键（24h 窗口）；推荐所有写操作携带
-    IdempotencyKeyRequired:
-      name: Idempotency-Key
-      in: header
-      required: false
-      schema:
-        type: string
-      description: 幂等键；启动/停止/重启同样接受，重复调用不会重复创建
+        maxLength: 200
+      description: 幂等键在平台内共享，建议每个写操作生成一个 UUID，重试时复用
     RequestId:
       name: X-Request-Id
       in: header
       required: false
       schema:
         type: string
-    Page:
-      name: page
-      in: query
-      schema:
-        type: integer
-        minimum: 1
-        default: 1
-    PageSize:
-      name: page_size
-      in: query
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 100
-        default: 20
 
   headers:
     RequestId:
@@ -330,11 +386,19 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Unprocessable:
-      description: 语义不可执行（UC-422x）
+      description: 请求校验失败或规格不合法
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            oneOf:
+              - $ref: '#/components/schemas/Error'
+              - type: object
+                required: [detail]
+                properties:
+                  detail:
+                    type: array
+                    items:
+                      type: object
     TooManyRequests:
       description: 配额 / 限流（UC-4290；detail.reason 说明维度：platform_* 或 actor_*）
       content:
@@ -349,10 +413,13 @@ components:
       properties:
         template_code:
           type: string
+          minLength: 2
+          maxLength: 80
           description: 模板编码（须已授权给本平台且已发布）
-          example: ros2-jazzy-basic
+          example: ros2-humble-mujoco-vnc
         external_user_id:
           type: string
+          maxLength: 100
           description: 业务平台内用户标识；若传，必须与凭证 `sub` 一致（缺省取 `sub`）
           example: student_001
         session_name:
@@ -361,8 +428,7 @@ components:
         external_ref:
           type: object
           description: 平台自定义关联字段，原样保存、原样回传；UniCore 不解析语义
-          additionalProperties:
-            type: string
+          additionalProperties: true
           example:
             course_id: c_001
             class_id: cl_001
@@ -385,12 +451,14 @@ components:
       description: 覆盖模板默认规格；受平台配额与单实例上限约束
       properties:
         cpu_cores:
-          type: number
-          minimum: 0.5
+          type: integer
+          minimum: 1
+          maximum: 16
           example: 4
         memory_mb:
           type: integer
           minimum: 1024
+          maximum: 32768
           example: 8192
 
     SessionAccepted:
@@ -405,7 +473,7 @@ components:
           example: uc-i-0001
         status:
           type: string
-          enum: [PENDING]
+          enum: [PENDING, ACTIVE, CLOSED, EXPIRED, FAILED]
           example: PENDING
 
     SessionDeleted:
@@ -428,22 +496,21 @@ components:
           type: string
           enum: [PENDING, ACTIVE, CLOSED, EXPIRED, FAILED]
         session_name:
-          type: string
+          type: [string, 'null']
         external_user_id:
           type: string
         external_ref:
           type: object
-          additionalProperties:
-            type: string
+          additionalProperties: true
         template_code:
-          type: string
+          type: [string, 'null']
         ttl_minutes:
           type: integer
         created_at:
           type: string
           format: date-time
         expires_at:
-          type: string
+          type: [string, 'null']
           format: date-time
         instances:
           type: array
@@ -473,7 +540,7 @@ components:
           type: string
           format: date-time
         started_at:
-          type: string
+          type: [string, 'null']
           format: date-time
 
     AccessInfo:
@@ -483,18 +550,20 @@ components:
         session_no:
           type: string
         entries:
+          description: 无入口实例返回空数组
           type: array
           items:
             type: object
+            required: [instance_no, kind, url, ticket_expires_at]
             properties:
               instance_no:
                 type: string
               kind:
                 type: string
-                enum: [desktop, terminal]
+                enum: [desktop, web]
               url:
                 type: string
-                description: 一次性票据入口；短时有效
+                description: 短期签名链接，作为敏感凭证处理
               ticket_expires_at:
                 type: string
                 format: date-time
@@ -523,7 +592,7 @@ components:
         name:
           type: string
         description:
-          type: string
+          type: [string, 'null']
         runtime_type:
           type: string
           enum: [docker]
@@ -549,6 +618,7 @@ components:
           type: array
           items:
             type: string
+            enum: [desktop, web]
 
     Availability:
       type: object
@@ -563,7 +633,7 @@ components:
               can_create:
                 type: boolean
               reason:
-                type: string
+                type: [string, 'null']
         platform_quota:
           type: object
           properties:
@@ -578,6 +648,14 @@ components:
             headless_used:
               type: integer
             headless_max:
+              type: integer
+            cpu_used:
+              type: integer
+            cpu_max:
+              type: integer
+            memory_mb_used:
+              type: integer
+            memory_mb_max:
               type: integer
 
     Error:
@@ -606,7 +684,7 @@ components:
       description: |
         UniCore → 业务平台（POST 到平台登记的 callback_url）。
         请求头：`X-UniCore-Signature: t=<ts>,v1=<hmac_sha256(secret, ts + "." + body)>`，
-        `X-Request-Id: <event_id>`。按 `event_id` 幂等；失败重试 6 次（10s/30s/2m/10m/30m/2h）。
+        `X-Request-Id: <event_id>`。按 `event_id` 幂等；默认共投递至多 6 次。
       required: [event_id, event, session_no, occurred_at]
       properties:
         event_id:

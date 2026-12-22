@@ -1,25 +1,19 @@
-"""镜像仓库适配器（Docker Registry v2 / Harbor 兼容）。
-
-Docker Registry v2 HTTP API 子集：
-- ``GET /v2/``                     ping（200 表示在 v2 协议上）
-- ``GET /v2/_catalog``             仓库列表（支持分页 Link 头；Harbor 亦实现）
-- ``GET /v2/{name}/tags/list``     标签列表
-- ``HEAD /v2/{name}/manifests/{ref}``  取 manifest digest 与大小
-
-Harbor 是 Docker Registry v2 的超集（同名端点 + 项目/制品管理），
-本适配器只依赖 v2 基础端点，因此同时适用于标准 registry:2 与 Harbor。
-扫描/项目/robot 账户等 Harbor 专属能力后续再单独扩展。
-"""
+"""Registry v2 and project-scoped Harbor clients."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import ssl
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote, urlsplit
+from urllib.request import parse_http_list, parse_keqv_list
 
 import httpx
 
 from .config import settings
+from .registry_security import DIGEST, repository
 
 
 class RegistryError(RuntimeError):
@@ -53,9 +47,10 @@ class RegistryAdapter:
         self.password = password
         self.insecure = bool(insecure)
         self._client = httpx.Client(
-            verify=not self.insecure,
+            verify=(ssl.create_default_context(cafile=settings.registry_ca_file)
+                    if settings.registry_ca_file and not insecure else not self.insecure),
             timeout=float(settings.registry_timeout_seconds),
-            follow_redirects=True,
+            follow_redirects=False, trust_env=False,
         )
 
     def close(self) -> None:
@@ -87,8 +82,31 @@ class RegistryAdapter:
                 headers=self._headers(accept=accept),
                 **kwargs,
             )
-        except httpx.HTTPError as exc:
-            raise RegistryError(f"registry 不可达：{exc}", status_code=502) from exc
+            if response.status_code == 401 and getattr(self, "project", None) and path.startswith("/v2/"):
+                challenge = response.headers.get("www-authenticate", "")
+                kind, _, raw = challenge.partition(" ")
+                if kind.lower() != "bearer":
+                    return response
+                fields = parse_keqv_list(parse_http_list(raw))
+                realm = urlsplit(fields.get("realm", ""))
+                if (realm.scheme != "https" or realm.netloc != urlsplit(self.endpoint).netloc
+                        or realm.path != "/service/token" or realm.query or realm.fragment):
+                    raise RegistryError("未受信任的 Harbor token 地址", status_code=403)
+                params = {"service": fields.get("service", "harbor-registry")}
+                name = path[4:].split("/manifests/")[0].split("/blobs/")[0].split("/tags/")[0]
+                if name:
+                    params["scope"] = f"repository:{repository(name, self.project)}:pull"
+                auth = self._client.get(realm.geturl(), params=params, headers=self._headers())
+                if auth.status_code != 200:
+                    raise RegistryError(f"Harbor token 认证失败 HTTP {auth.status_code}", status_code=403)
+                token = auth.json().get("token") or auth.json().get("access_token")
+                if not token:
+                    raise RegistryError("Harbor 未返回 token")
+                headers = self._headers(accept=accept)
+                headers["Authorization"] = f"Bearer {token}"
+                response = self._client.request(method, self.endpoint + path, headers=headers, **kwargs)
+        except httpx.HTTPError:
+            raise RegistryError("仓库连接或 TLS 失败", status_code=502) from None
         return response
 
     # -- v2 端点 -------------------------------------------------------------
@@ -103,7 +121,7 @@ class RegistryAdapter:
         if response.status_code == 401:
             raise RegistryError("registry 需要认证（401）", status_code=401)
         if response.status_code != 200:
-            raise RegistryError(f"列出仓库失败：HTTP {response.status_code} {response.text[:200]}", status_code=502)
+            raise RegistryError(f"列出仓库失败：HTTP {response.status_code}", status_code=502)
         try:
             payload = response.json()
             repos = payload.get("repositories") or []
@@ -151,3 +169,82 @@ class RegistryAdapter:
         except ValueError:
             size = 0
         return RegistryManifest(digest=digest, size=size, media_type=response.headers.get("content-type"))
+
+
+class HarborAdapter(RegistryAdapter):
+    def __init__(self, endpoint, *, project, **kwargs):
+        super().__init__(endpoint, **kwargs)
+        self.project = project
+
+    def _read(self, path, **kwargs):
+        r = self._request("GET", path, **kwargs)
+        if r.status_code != 200:
+            code = r.status_code
+            raise RegistryError(f"Harbor 读取失败 HTTP {code}", status_code=code if code in (401,403,404) else 502)
+        return r
+
+    def _list(self, suffix, limit):
+        result = []
+        for page in range(1, (limit + 99) // 100 + 1):
+            items = self._read(f"/api/v2.0/projects/{self.project}/repositories{suffix}",
+                               params={"page": page, "page_size": 100}).json()
+            result.extend(items)
+            if len(items) < 100:
+                break
+        return result[:limit]
+
+    def pull_token(self, name):
+        params = {"service": "harbor-registry", "scope": f"repository:{repository(name, self.project)}:pull"}
+        result = self._read("/service/token", params=params).json()
+        token = result.get("token") or result.get("access_token")
+        if not token:
+            raise RegistryError("节点凭证无效", status_code=403)
+        return token
+
+    def list_repositories(self, limit=500):
+        return [repository(r["name"], self.project) for r in self._list("", limit)]
+
+    def artifacts(self, name):
+        relative = repository(name, self.project).split("/", 1)[1]
+        encoded = quote(quote(relative, safe=""), safe="")
+        return [{"digest": row["digest"], "tags": [t["name"] for t in row.get("tags") or []]}
+                for row in self._list(f"/{encoded}/artifacts", 500) if row.get("type") == "IMAGE"]
+
+    def list_tags(self, name):
+        return [t for a in self.artifacts(name) for t in a["tags"]]
+
+    def resolve(self, name, ref, expected=None):
+        name = repository(name, self.project)
+        base = f"/v2/{name}/"
+        accept = ", ".join(["application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
+                            "application/vnd.docker.distribution.manifest.v2+json",
+                            "application/vnd.docker.distribution.manifest.list.v2+json"])
+
+        def fetch(reference):
+            r = self._read(base + "manifests/" + reference, accept=accept)
+            digest = "sha256:" + hashlib.sha256(r.content).hexdigest()
+            if digest != r.headers.get("docker-content-digest") or (":" in reference and digest != reference):
+                raise RegistryError("manifest 摘要校验失败", status_code=409)
+            return digest, r.json()
+
+        digest, doc = fetch(ref)
+        if expected and expected != digest:
+            raise RegistryError("标签已更新，请重新选择制品", status_code=409)
+        index = None
+        if "manifests" in doc:
+            index = digest
+            match = next((m for m in doc["manifests"] if m.get("platform", {}).get("architecture") == "amd64"
+                          and m.get("platform", {}).get("os") == "linux"), None)
+            if not match or not DIGEST.fullmatch(match["digest"]):
+                raise RegistryError("没有 linux/amd64 镜像", status_code=422)
+            digest, doc = fetch(match["digest"])
+        cfg = doc.get("config", {}).get("digest", "")
+        if not DIGEST.fullmatch(cfg):
+            raise RegistryError("无效镜像配置", status_code=422)
+        blob = self._read(base + "blobs/" + cfg)
+        if "sha256:" + hashlib.sha256(blob.content).hexdigest() != cfg:
+            raise RegistryError("镜像配置摘要不匹配", status_code=409)
+        meta = blob.json()
+        if meta.get("architecture") != "amd64" or meta.get("os") != "linux":
+            raise RegistryError("仅支持 linux/amd64", status_code=422)
+        return RegistryManifest(digest, sum(layer["size"] for layer in doc["layers"]), doc.get("mediaType")), index

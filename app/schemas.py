@@ -228,6 +228,9 @@ class InstanceOut(ORM):
     cpu: int
     memory_mb: int
     runtime_ref: str | None = None
+    image_ref: str | None = None
+    image_digest: str | None = None
+    pull_task_id: uuid.UUID | None = None
     node_id: uuid.UUID | None = None
     workspace_id: uuid.UUID | None = None
     created_at: datetime
@@ -442,7 +445,7 @@ class PlatformDetailOut(BaseModel):
 
 
 class ResourceOverrideIn(BaseModel):
-    cpu_cores: float | None = Field(default=None, ge=0.5, le=16)
+    cpu_cores: int | None = Field(default=None, ge=1, le=16)
     memory_mb: int | None = Field(default=None, ge=1024, le=32768)
 
 
@@ -489,7 +492,7 @@ class PlatformSessionOut(BaseModel):
 
 class PlatformAccessEntry(BaseModel):
     instance_no: str
-    kind: Literal["terminal", "desktop"]
+    kind: Literal["desktop", "web"]
     url: str
     ticket_expires_at: datetime
     readonly: bool = False
@@ -550,7 +553,8 @@ class RegistryCreateIn(BaseModel):
     type: Literal["docker", "harbor", "oci"] = "docker"
     endpoint: str = Field(min_length=1, max_length=300)
     username: str | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, repr=False)
+    project: str | None = Field(default=None, max_length=100, pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
     insecure: bool = False
 
 
@@ -560,11 +564,16 @@ class RegistryUpdateIn(BaseModel):
     type: Literal["docker", "harbor", "oci"] | None = None
     endpoint: str | None = Field(default=None, min_length=1, max_length=300)
     username: str | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, repr=False)
+    project: str | None = Field(default=None, max_length=100, pattern=r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
     insecure: bool | None = None
+    status: Literal["active", "disabled"] | None = None
 
 
 class RegistryOut(BaseModel):
+    project: str | None = None
+    configured: bool = False
+    health: dict = Field(default_factory=dict)
     id: uuid.UUID
     code: str
     name: str
@@ -596,7 +605,8 @@ class RegistryRepositoryTagsOut(BaseModel):
 
 class RegistryImportIn(BaseModel):
     repository: str = Field(min_length=1, max_length=300)
-    tag: str = Field(min_length=1, max_length=120)
+    tag: str = Field(pattern=r"^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}|sha256:[a-f0-9]{64})$")
+    expected_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     image_name: str | None = Field(default=None, max_length=120)
     version: str | None = Field(default=None, max_length=40)
     description: str | None = None

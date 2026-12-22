@@ -20,6 +20,8 @@ def require_admin(
 ) -> None:
     expected = settings.runtime_admin_token
     if not expected:
+        if settings.registry_strict or settings.registry_key_file:
+            raise HTTPException(503, "私有仓库模式必须配置管理员令牌")
         return
     if not x_unicore_admin_token or not hmac.compare_digest(x_unicore_admin_token, expected):
         raise HTTPException(401, "invalid admin token")

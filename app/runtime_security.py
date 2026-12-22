@@ -5,6 +5,7 @@ import hmac
 import re
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from .config import settings
 
@@ -102,7 +103,7 @@ def build_vnc_url(instance_id: uuid.UUID | str, token: str, node_name: str | Non
     sid = str(instance_id)
     node_prefix = f"/stream/{node_name}" if node_name else ""
     base = f"{settings.public_base}{node_prefix}/runtime/{sid}/{token}/vnc/"
-    return f"{base}?path={base.lstrip('/')}websockify&autoconnect=1&resize=remote"
+    return f"{base}?path={urlsplit(base).path.lstrip('/')}websockify&autoconnect=1&resize=remote"
 
 
 def build_web_url(instance_id: uuid.UUID | str, token: str, node_name: str | None = None, base_path: str | None = None) -> str:

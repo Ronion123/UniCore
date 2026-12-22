@@ -75,14 +75,14 @@ def check_image(image_ref: str, *, endpoint: str | None = None) -> dict[str, Any
     return response.json()
 
 
-def pull_image(image_ref: str, *, endpoint: str | None = None) -> dict[str, Any]:
+def pull_image(image_ref: str, *, ticket=None, task_id=None, endpoint: str | None = None) -> dict[str, Any]:
     """让节点按 ref（可含 digest）拉取镜像（幂等；已在本地则返回 pulled=false）。"""
     try:
         response = httpx.post(
             _url("/v1/images/pull", endpoint),
-            headers=_headers(),
-            params={"ref": image_ref},
-            timeout=600,
+            headers={**_headers(), **({"X-Image-Grant": ticket} if ticket else {})},
+            params={"ref": image_ref, "task_id": str(task_id or "")},
+            timeout=settings.registry_pull_timeout_seconds,
         )
     except httpx.HTTPError as exc:
         raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc
@@ -145,10 +145,10 @@ def get_instance(instance_id: str, *, endpoint: str | None = None) -> dict[str, 
     return response.json()
 
 
-def start_instance(instance_id: str, *, endpoint: str | None = None) -> dict[str, Any]:
+def start_instance(instance_id: str, *, ticket=None, endpoint: str | None = None) -> dict[str, Any]:
     try:
         response = httpx.post(
-            _url(f"/v1/instances/{instance_id}/start", endpoint), headers=_headers(), timeout=120
+            _url(f"/v1/instances/{instance_id}/start", endpoint), headers={**_headers(), **({"X-Image-Grant": ticket} if ticket else {})}, timeout=120
         )
     except httpx.HTTPError as exc:
         raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc
@@ -167,10 +167,10 @@ def stop_instance(instance_id: str, *, endpoint: str | None = None) -> dict[str,
     return response.json()
 
 
-def restart_instance(instance_id: str, *, endpoint: str | None = None) -> dict[str, Any]:
+def restart_instance(instance_id: str, *, ticket=None, endpoint: str | None = None) -> dict[str, Any]:
     try:
         response = httpx.post(
-            _url(f"/v1/instances/{instance_id}/restart", endpoint), headers=_headers(), timeout=120
+            _url(f"/v1/instances/{instance_id}/restart", endpoint), headers={**_headers(), **({"X-Image-Grant": ticket} if ticket else {})}, timeout=120
         )
     except httpx.HTTPError as exc:
         raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc

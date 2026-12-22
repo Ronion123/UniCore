@@ -2,7 +2,7 @@
 
 约定（见 docs/contracts/unicore-openapi.yaml）：
 - 平台用**自己的 RSA 私钥**签发 JWT（RS256），UniCore 用登记的公钥验签；
-- JWT：``iss`` = 平台 code（或 platform id 字符串），``sub`` = 外部用户 ID，``exp``/``iat``；
+- JWT：``iss`` = 平台 code，``sub`` = 外部用户 ID，``exp``/``iat``；
 - 平台只能操作自己的会话、只能使用被授权的模板；
 - 平台配额与「外部用户配额」叠加执行。
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import secrets
 import time
 import uuid
@@ -256,15 +257,18 @@ def verify_jwt_rs256(
 
     now_ts = int(now if now is not None else time.time())
     exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or exp + leeway < now_ts:
+    if type(exp) not in (int, float) or (isinstance(exp, float) and not math.isfinite(exp)) or exp + leeway <= now_ts:
         raise JwtError("token expired")
     iat = claims.get("iat")
-    if isinstance(iat, (int, float)) and iat - leeway > now_ts:
+    if iat is not None and (type(iat) not in (int, float) or (isinstance(iat, float) and not math.isfinite(iat))
+                            or iat - leeway > now_ts):
         raise JwtError("token issued in the future")
     iss = claims.get("iss")
     sub = claims.get("sub")
     if not isinstance(iss, str) or not iss or not isinstance(sub, str) or not sub:
         raise JwtError("missing iss/sub")
+    if len(sub) > 100 or sub.strip() != sub or "\x00" in sub:
+        raise JwtError("invalid sub")
     return claims
 
 
@@ -276,6 +280,8 @@ class PlatformAuth:
 
 def authenticate_bearer(db: Session, authorization: str | None) -> PlatformAuth:
     """解析 ``Authorization: Bearer <jwt>`` 并验签。"""
+    if not settings.platform_api_enabled:
+        raise PlatformError("开放 API 已关闭", status_code=503, code="UC-5030")
     if not authorization or not authorization.lower().startswith("bearer "):
         raise PlatformError("缺少平台凭证", status_code=401, code="UC-4010")
     token = authorization.split(" ", 1)[1].strip()
@@ -285,6 +291,8 @@ def authenticate_bearer(db: Session, authorization: str | None) -> PlatformAuth:
             raise JwtError("malformed token")
         payload = json.loads(_b64url_decode(parts[1]))
         iss = payload.get("iss")
+        if not isinstance(iss, str) or len(iss) > 60 or "\x00" in iss:
+            raise JwtError("invalid iss")
     except Exception as exc:  # noqa: BLE001
         raise PlatformError("凭证格式不正确", status_code=401, code="UC-4010") from exc
     platform = db.scalar(select(Platform).where(Platform.code == str(iss)))
@@ -431,6 +439,10 @@ def check_idempotency(
     key_text = (key or "").strip()
     if not key_text:
         return None
+    if len(key_text) > 200:
+        raise PlatformError("幂等键最多 200 个字符", status_code=422, code="UC-4220")
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+               {"key": f"idempotency:{platform_id}:{key_text}"})
     row = db.scalar(
         select(IdempotencyRecord).where(
             IdempotencyRecord.platform_id == platform_id,
@@ -441,6 +453,7 @@ def check_idempotency(
         return None
     if row.expires_at <= _now():
         db.delete(row)
+        db.flush()
         return None
     if row.request_hash != payload_hash:
         raise PlatformError("Idempotency-Key 已用于不同的请求内容", status_code=409, code="UC-4091")

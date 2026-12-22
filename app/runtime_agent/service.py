@@ -32,6 +32,8 @@ from docker.errors import APIError, ContainerError, ImageNotFound, NotFound
 from pydantic import BaseModel, Field
 
 from ..config import settings
+from ..registry_security import PolicyError, pull_auth, verify
+from ..runtime_registry import HarborAdapter, RegistryError
 
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 MAX_FILE_LIST_ENTRIES = 2000
@@ -40,7 +42,7 @@ MAX_LOG_READ_BYTES = 256 * 1024
 # 幂等创建：容器已存在且在这些状态时直接复用，绝不删除（调度重试/并发分发会重复调用）
 REUSABLE_CONTAINER_STATUSES = frozenset({"running", "created", "restarting", "paused"})
 
-MANAGED_LABEL = "com.unicore.managed"
+MANAGED_LABEL = settings.runtime_managed_label
 INSTANCE_LABEL = "com.unicore.instance-id"
 RUNTIME_CLASS_LABEL = "com.unicore.runtime-class"
 AGENT_LABEL = "com.unicore.agent"
@@ -109,6 +111,7 @@ class AgentInstanceMeta(BaseModel):
 
     instance_id: str
     image: str
+    ticket: str | None = Field(default=None, repr=False)
     workspace_subdir: str
     cpu: int = Field(default=4, ge=1, le=16)
     memory_mb: int = Field(default=8192, ge=1024, le=32768)
@@ -229,6 +232,42 @@ class RuntimeAgentService:
             if "already exists" not in str(exc).lower() and "already connected" not in str(exc).lower():
                 raise RuntimeAgentServiceError(f"Agent 挂载运行网络失败：{exc}", status_code=503) from exc
 
+    def _instance_network(self, iid: str, *, create: bool = True):
+        if not settings.runtime_isolate_networks:
+            return self.network
+        name = f"{settings.runtime_network}-{iid}"
+        labels = {MANAGED_LABEL: "true", INSTANCE_LABEL: iid, AGENT_LABEL: self.agent_id}
+        try:
+            network = self.client.networks.get(name)
+        except NotFound:
+            if not create:
+                return None
+            network = self.client.networks.create(name, driver="bridge", internal=True, labels=labels)
+        network.reload()
+        actual = network.attrs.get("Labels") or {}
+        if not network.attrs.get("Internal") or any(actual.get(k) != v for k, v in labels.items()):
+            raise RuntimeAgentServiceError("实例网络归属不符", status_code=409)
+        if create:
+            self._attach_self_to_network(network)
+        return network
+
+    def _release_network(self, iid: str) -> None:
+        if not settings.runtime_isolate_networks:
+            return
+        try:
+            network = self._instance_network(iid, create=False)
+            if network is None:
+                return
+            members = network.attrs.get("Containers") or {}
+            if members:
+                agent = self.client.containers.get(socket.gethostname())
+                if set(members) != {agent.id}:
+                    return
+                network.disconnect(agent)
+            network.remove()
+        except NotFound:
+            return
+
     def _reconnect_managed_containers(self) -> None:
         """Agent/网络重启后，把仍在运行的实例容器重新挂回运行网络。"""
         try:
@@ -238,6 +277,12 @@ class RuntimeAgentService:
         for container in containers:
             try:
                 container.reload()
+                if settings.runtime_isolate_networks:
+                    iid = container.labels[INSTANCE_LABEL]
+                    network = self._instance_network(iid, create=False)
+                    if network is not None:
+                        self._attach_self_to_network(network)
+                    continue
                 if container.status not in ("running", "created", "restarting"):
                     continue
                 networks = (container.attrs.get("NetworkSettings") or {}).get("Networks") or {}
@@ -768,22 +813,55 @@ class RuntimeAgentService:
             "size": int((image.attrs or {}).get("Size") or 0),
         }
 
-    def pull_image(self, image_ref: str) -> dict[str, Any]:
+    @staticmethod
+    def private_auth(ref, probe=False):
+        auth = pull_auth(ref)
+        origin, name = ref.split("/", 1)
+        repo, digest = name.split("@")
+        try:
+            with HarborAdapter("https://" + origin, project=repo.split("/")[0],
+                               username=auth["username"], password=auth["password"]) as adapter:
+                if probe and adapter.get_manifest(repo, digest).digest != digest:
+                    raise PolicyError("节点远端摘要不匹配")
+                return {"registrytoken": adapter.pull_token(repo), "serveraddress": origin}
+        except RegistryError as exc:
+            raise RuntimeAgentServiceError(str(exc), status_code=exc.status_code) from None
+
+    def pull_image(self, image_ref: str, ticket=None, task_id=None) -> dict[str, Any]:
         """按 ref（可含 digest）从仓库拉取镜像；已在本地则直接返回（幂等）。"""
         ref = (image_ref or "").strip()
         if not ref:
             raise RuntimeAgentServiceError("镜像 ref 不能为空", status_code=422)
+        private = "@" in ref and bool(settings.registry_verify_file)
+        if private:
+            verify(ticket, "pull", ref, task_id)
+            pull_auth(ref)  # 节点即使命中缓存也必须允许该项目
+        elif settings.registry_strict or settings.registry_verify_file:
+            raise PolicyError("未授权的拉取")
         try:
             existing = self.client.images.get(ref)
+            if private:
+                self._validate_private_image(ref, existing)
             return {"exists": True, "pulled": False, "ref": ref, "id": existing.id}
         except (ImageNotFound, NotFound):
             pass
         except APIError as exc:
             raise RuntimeAgentServiceError(f"查询镜像失败：{exc}", status_code=503) from exc
         try:
-            image = self.client.images.pull(ref)
-        except (APIError, NotFound) as exc:
-            raise RuntimeAgentServiceError(f"拉取镜像失败：{exc}", status_code=503) from exc
+            if private:
+                for item in self.client.api.pull(ref, auth_config=self.private_auth(ref), platform="linux/amd64",
+                                                 stream=True, decode=True):
+                    if item.get("error"):
+                        err = item["error"].lower()
+                        if any(x in err for x in ("denied", "unauthorized", "forbidden")):
+                            raise PolicyError("节点镜像拉取未授权")
+                        raise RuntimeAgentServiceError("拉取失败，请检查镜像、存储和网络", status_code=503)
+                image = self.client.images.get(ref)
+                self._validate_private_image(ref, image)
+            else:
+                image = self.client.images.pull(ref)
+        except (APIError, NotFound):
+            raise RuntimeAgentServiceError("Docker 拉取失败", status_code=503) from None
         return {"exists": True, "pulled": True, "ref": ref, "id": image.id}
 
     # ------------------------------------------------------------------
@@ -798,6 +876,32 @@ class RuntimeAgentService:
         except (ValueError, AttributeError):
             return 10_000.0
 
+    @staticmethod
+    def _validate_private_image(ref, image):
+        attrs = image.attrs
+        if (ref not in (attrs.get("RepoDigests") or []) or attrs.get("Architecture") != "amd64"
+                or attrs.get("Os") != "linux"):
+            raise PolicyError("本地镜像身份或架构不匹配")
+
+    def _verify_existing(self, container, iid, ref):
+        pull_auth(ref)
+        labels = container.labels or {}
+        if (labels.get(INSTANCE_LABEL) != iid or labels.get(MANAGED_LABEL) != "true"
+                or labels.get(AGENT_LABEL, "") != self.agent_id
+                or container.attrs["Config"]["Image"] != ref
+                or container.attrs["Image"] != self.client.images.get(ref).id):
+            raise PolicyError("已有容器与批准的镜像不符")
+
+    def authorize_existing(self, iid, action, ticket):
+        if settings.registry_verify_file or settings.registry_strict:
+            container = self._container(iid)
+            ref = container.attrs["Config"]["Image"]
+            if "@" in ref or settings.registry_strict:
+                verify(ticket, action, ref, iid)
+                self._verify_existing(container, iid, ref)
+            else:
+                self._image(ref)
+
     def _image(self, image: str) -> None:
         allowed = settings.runtime_allowed_images.strip()
         if allowed:
@@ -811,7 +915,13 @@ class RuntimeAgentService:
 
     def _container(self, instance_id: str):
         try:
-            return self.client.containers.get(f"uc-{instance_id}")
+            container = self.client.containers.get(f"uc-{instance_id}")
+            if settings.registry_strict:
+                labels = container.labels or {}
+                if (labels.get(MANAGED_LABEL) != "true" or labels.get(INSTANCE_LABEL) != instance_id
+                        or labels.get(AGENT_LABEL, "") != self.agent_id):
+                    raise PolicyError("容器不属于该节点")
+            return container
         except NotFound as exc:
             raise RuntimeAgentServiceError("运行容器不存在", status_code=404) from exc
 
@@ -844,7 +954,7 @@ class RuntimeAgentService:
         return "vnc"
 
     def _wait_http(self, instance_id: str, port: int, probe_path: str | None, timeout_seconds: int = 60) -> None:
-        """http 入口就绪探测：同网络下逐秒 HTTP GET（默认 /）；非 5xx 视为就绪。"""
+        """显式配置探针时要求 2xx，兼容旧模板的默认入口。"""
         deadline = time.time() + timeout_seconds
         last_error = ""
         host = self._vnc_host(instance_id)
@@ -855,7 +965,7 @@ class RuntimeAgentService:
         while time.time() < deadline:
             try:
                 response = httpx.get(url, timeout=3, follow_redirects=False)
-                if response.status_code < 500:
+                if response.is_success or (not probe_path and response.status_code < 500):
                     return
                 last_error = f"HTTP {response.status_code}"
             except httpx.HTTPError as exc:
@@ -917,9 +1027,20 @@ class RuntimeAgentService:
 
         工作区**不覆盖**：Workspace 在 UniCore 里是独立生命周期对象（删实例不删数据）。
         """
-        self._image(meta.image)
+        private = settings.registry_strict or "@" in meta.image and bool(settings.registry_verify_file)
+        if private:
+            verify(meta.ticket, "create", meta.image, meta.instance_id)
+            pull_auth(meta.image)
+            try:
+                self._validate_private_image(meta.image, self.client.images.get(meta.image))
+            except NotFound:
+                raise RuntimeAgentServiceError("镜像缓存不存在", status_code=503) from None
+        else:
+            self._image(meta.image)
         existing = self._existing_container(meta.instance_id)
         if existing is not None:
+            if private:
+                self._verify_existing(existing, meta.instance_id, meta.image)
             if should_reuse_container(existing.status):
                 return self._reused_payload(meta.instance_id, existing)
             try:
@@ -970,13 +1091,15 @@ class RuntimeAgentService:
         volumes.update(proc_volumes)
         cpuset = self._cpuset_for(meta.cpu) if proc_volumes or settings.runtime_cpu_pinning else None
         try:
-            container = self.client.containers.run(
+            # Docker SDK run() may pull implicitly if the image disappears during dispatch.
+            create = self.client.containers.create if private else self.client.containers.run
+            container = create(
                 meta.image,
                 name=container_name,
                 detach=True,
-                remove=False,
+                **({} if private else {"remove": False}),
                 environment=environment,
-                network=self.network.name,
+                network=self._instance_network(meta.instance_id).name,
                 volumes=volumes,
                 mem_limit=f"{meta.memory_mb}m",
                 nano_cpus=int(meta.cpu * 1_000_000_000),
@@ -1011,10 +1134,21 @@ class RuntimeAgentService:
             if self._is_name_conflict(exc):
                 existing = self._existing_container(meta.instance_id)
                 if existing is not None and should_reuse_container(existing.status):
+                    if private:
+                        self._verify_existing(existing, meta.instance_id, meta.image)
                     return self._reused_payload(meta.instance_id, existing)
+            if not self._is_name_conflict(exc):
+                self._release_network(meta.instance_id)
             raise RuntimeAgentServiceError(f"创建容器失败：{exc}", status_code=503) from exc
 
         try:
+            if private:
+                container.reload()
+                self._verify_existing(container, meta.instance_id, meta.image)
+                container.start()
+                container.reload()
+                if container.status != "running":
+                    raise RuntimeAgentServiceError("镜像启动后进程未运行", status_code=503)
             if access_mode == "vnc":
                 self._wait_kasmvnc(meta.instance_id)
             elif access_mode == "http":
@@ -1022,6 +1156,7 @@ class RuntimeAgentService:
         except Exception:
             try:
                 container.remove(force=True)
+                self._release_network(meta.instance_id)
             except Exception:  # noqa: BLE001
                 pass
             raise
@@ -1219,6 +1354,7 @@ class RuntimeAgentService:
                 container.remove(force=True)
             except (APIError, NotFound) as exc:
                 raise RuntimeAgentServiceError(f"删除容器失败：{exc}", status_code=503) from exc
+        self._release_network(instance_id)
         if not purge_workspace:
             return
         # 有卷时：卸载并删除卷目录（数据+配额一起清）；helper 不可用/旧实例再退化为删目录

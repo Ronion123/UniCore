@@ -90,7 +90,10 @@ class Registry(Base, TimestampMixin):
     )
     endpoint: Mapped[str] = mapped_column(String(300), nullable=False)
     username: Mapped[str | None] = mapped_column(String(120))
-    password: Mapped[str | None] = mapped_column(String(300))
+    password: Mapped[str | None] = mapped_column(String(300))  # legacy migration only
+    project: Mapped[str | None] = mapped_column(String(100))
+    credential: Mapped[str | None] = mapped_column(Text)
+    health: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     insecure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", server_default=text("'active'")
@@ -126,7 +129,7 @@ class ImageVersion(Base, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("image.id", ondelete="CASCADE"), nullable=False
     )
     version: Mapped[str] = mapped_column(String(40), nullable=False)
-    image_ref: Mapped[str] = mapped_column(String(300), nullable=False)
+    image_ref: Mapped[str] = mapped_column(Text, nullable=False)
     digest: Mapped[str | None] = mapped_column(String(80))
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     os_release: Mapped[str | None] = mapped_column(String(120))
@@ -218,10 +221,24 @@ class Workspace(Base, TimestampMixin):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ImagePullTask(Base, TimestampMixin):
+    __tablename__ = "image_pull_task"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("image_version.id"))
+    node_key: Mapped[str] = mapped_column(String(100))
+    image_ref: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str | None] = mapped_column(Text)
+
+
 class Instance(Base, TimestampMixin):
     """真正跑着的一个容器（阶段 1 只支持 docker）。"""
 
     __tablename__ = "instance"
+    image_digest: Mapped[str | None] = mapped_column(String(80))
+    pull_task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("image_pull_task.id"))
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
     instance_no: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
@@ -235,7 +252,7 @@ class Instance(Base, TimestampMixin):
     image_version_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("image_version.id", ondelete="SET NULL")
     )
-    image_ref: Mapped[str] = mapped_column(String(300), nullable=False)
+    image_ref: Mapped[str] = mapped_column(Text, nullable=False)
     node_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runtime_node.id", ondelete="SET NULL")
     )
@@ -372,7 +389,7 @@ class TemplateRelease(Base, TimestampMixin):
         UUID(as_uuid=True), ForeignKey("image_version.id", ondelete="SET NULL")
     )
     # 发布时快照：镜像引用与 digest 固定，后续镜像版本变更不影响已发布模板
-    image_ref: Mapped[str] = mapped_column(String(300), nullable=False)
+    image_ref: Mapped[str] = mapped_column(Text, nullable=False)
     image_digest: Mapped[str | None] = mapped_column(String(80))
     cpu: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     memory_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=8192)

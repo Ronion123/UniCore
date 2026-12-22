@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     runtime_network: str = "unicore-runtime"
     # 运行网络是否禁止出网（sim 原实现为 internal=True；UniCore 默认允许出网，按需开启）
     runtime_network_internal: bool = False
+    runtime_isolate_networks: bool = False
+    runtime_frame_origins: str = ""
     # 允许运行的镜像清单（逗号分隔）；留空表示只校验「本地存在」
     runtime_allowed_images: str = ""
     # 节点默认镜像（用于资源面板展示 / 状态检查），留空则不检查
@@ -61,6 +63,14 @@ class Settings(BaseSettings):
     runtime_workspace_volume_repair: bool = True
     # 镜像仓库（Docker Registry v2 / Harbor）适配器超时
     registry_timeout_seconds: float = 20.0
+    registry_ca_file: str = ""
+    registry_key_file: str = ""
+    registry_pull_file: str = ""
+    registry_signing_file: str = ""
+    registry_verify_file: str = ""
+    registry_pull_timeout_seconds: int = 1800
+    registry_strict: bool = False
+    runtime_managed_label: str = "com.unicore.managed"
 
     # 规格默认值
     runtime_default_ttl_minutes: int = 120

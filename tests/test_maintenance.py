@@ -107,10 +107,17 @@ def test_reconcile_updates_missing_and_stopped_instances(monkeypatch):
     assert stopped.status == "stopped"
     assert result["rebuilt"] == 1
     assert result["stopped"] == 1
-    # A stopped DB row no longer owns a running container; the stale container
-    # is removed in the same sweep.
-    assert result["orphans_removed"] == 1
-    assert removed == [str(stopped.id)]
+    assert result["orphans_removed"] == 0
+    assert removed == []
+    maintenance.reconcile(db)
+    assert removed == []
+
+
+def test_reconcile_leaves_dispatch_timeout_to_scheduler(monkeypatch):
+    creating = _instance(status="creating")
+    monkeypatch.setattr(maintenance, "agent_list_instances", lambda **_: [])
+    maintenance.reconcile(_FakeDb([creating]))
+    assert creating.status == "creating"
 
 
 def test_reconcile_removes_orphan_agent_container(monkeypatch):
