@@ -55,3 +55,26 @@ def test_trim_log_keeps_head_and_tail() -> None:
     assert trimmed.endswith("B")
     assert "截断" in trimmed
     assert trim_log("short", 300) == "short"
+
+
+def test_new_workshop_repository_must_not_contain_other_tags(monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    from app import runtime_builds
+
+    def respond(request):
+        if request.url.path == "/service/token":
+            return httpx.Response(200, json={"token": "test"})
+        if request.url.path.endswith("/tags/list"):
+            return httpx.Response(200, json={"tags": ["existing"]})
+        raise AssertionError("must not reach push")
+
+    real_client = httpx.Client
+    monkeypatch.setattr(runtime_builds.httpx, "Client",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
+    monkeypatch.setattr(runtime_builds, "read_secret", lambda _: {"username": "u", "password": "p"})
+    monkeypatch.setattr(runtime_builds.settings, "registry_ca_file", "")
+    with pytest.raises(runtime_builds.BuildError, match="仓库已有镜像"):
+        runtime_builds._push_and_digest(SimpleNamespace(), SimpleNamespace(tag="v1"), "local:tag",
+                                        "base-images/workshop/name", "registry.example",
+                                        require_empty_repo=True)

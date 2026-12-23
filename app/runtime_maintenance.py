@@ -234,6 +234,20 @@ def _reconcile_endpoint(db, *, node_id, endpoint: str | None, label: str) -> dic
                 _maybe_close_session(db, instance, "failed")
                 stopped += 1
                 continue
+            # A customization container has unsaved filesystem changes. Rebuilding
+            # from its base image would silently discard them.
+            owner = db.get(SessionRow, getattr(instance, "session_id", None))
+            if (owner is not None and owner.platform_id is None
+                    and (owner.external_ref or {}).get("workshop_task_id")):
+                _release_allocation(db, instance)
+                instance.status = "failed"
+                instance.stopped_at = now
+                instance.last_error = "定制容器丢失，未自动重建，未保存的修改可能已丢失"
+                record_event(db, instance.id, "reconcile",
+                             {"status": "failed", "reason": "workshop_container_missing", "node": label})
+                _maybe_close_session(db, instance, "failed")
+                stopped += 1
+                continue
             # 容器丢失（如节点 docker 重启）：重新入队让调度器重建，而不是直接判失败。
             # 工作区（workspace_id）保持不变，重建时 upsert 会复用同一卷与数据。
             max_attempts = int(settings.runtime_rebuild_max_attempts)

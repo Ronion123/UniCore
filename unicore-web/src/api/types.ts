@@ -237,6 +237,7 @@ export interface RegistryItem {
   endpoint: string;
   username?: string | null;
   insecure: boolean;
+  workshop_default?: boolean;
   status: string;
   project?: string | null;
   configured?: boolean;
@@ -254,6 +255,7 @@ export interface RegistryArtifact {
   digest: string;
   tags: string[];
   size_bytes?: number;
+  pushed_at?: string | null;
 }
 
 export interface ResourceProfile {

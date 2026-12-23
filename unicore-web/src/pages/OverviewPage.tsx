@@ -248,23 +248,23 @@ export default function OverviewPage() {
             </span>
             <span className="tile__arrow">→</span>
           </Link>
-          <Link className="tile" to="/registries">
+          <Link className="tile" to="/image-management/list">
             <span className="tile__ic">
               <DatabaseOutlined />
             </span>
             <span>
-              <div className="tile__t">镜像仓库</div>
-              <div className="tile__d">浏览制品并导入版本</div>
+              <div className="tile__t">镜像管理</div>
+              <div className="tile__d">查看仓库与镜像版本</div>
             </span>
             <span className="tile__arrow">→</span>
           </Link>
-          <Link className="tile" to="/image-builds">
+          <Link className="tile" to="/workshop">
             <span className="tile__ic">
               <BuildOutlined />
             </span>
             <span>
-              <div className="tile__t">镜像构建</div>
-              <div className="tile__d">Dockerfile → Harbor → 版本草稿</div>
+              <div className="tile__t">实训环境工坊</div>
+              <div className="tile__d">定制并发布环境版本</div>
             </span>
             <span className="tile__arrow">→</span>
           </Link>

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_admin
 from ..db import get_db
-from ..models import Instance, Session as SessionRow
+from ..models import Instance, Session as SessionRow, WorkshopSave, WorkshopTask
 from ..runtime_platforms import PlatformQuotaError
 from ..runtime_quota import QuotaExceeded
 from ..runtime_sessions import (
@@ -33,6 +33,7 @@ from ..runtime_sessions import (
     delete_session,
     get_session_row,
     instance_file_content,
+    instance_file_assemble,
     instance_file_delete,
     instance_file_mkdir,
     instance_file_new,
@@ -83,6 +84,17 @@ def _error(exc: Exception) -> HTTPException:
     if isinstance(exc, PlatformQuotaError):
         return HTTPException(exc.status_code, exc.detail())
     return HTTPException(getattr(exc, "status_code", 400), str(exc))
+
+
+def _lock_workshop_session(db: Session, session_no: str) -> None:
+    session = get_session_row(db, session_no)
+    if session.platform_id is not None or not (session.external_ref or {}).get("workshop_task_id"):
+        return
+    task = db.scalar(select(WorkshopTask).where(WorkshopTask.session_id == session.id).with_for_update())
+    if task and db.scalar(select(WorkshopSave.id).where(
+        WorkshopSave.task_id == task.id, WorkshopSave.status.in_(("queued", "stopping", "saving", "pushing"))
+    )):
+        raise SessionError("定制环境正在保存，请等待完成", status_code=409)
 
 
 @router.post("", response_model=SessionOut, status_code=201)
@@ -150,6 +162,7 @@ def get_session_endpoint(session_no: str, db: Session = Depends(get_db)):
 @router.post("/{session_no}/start", response_model=SessionOut)
 def start_session_endpoint(session_no: str, db: Session = Depends(get_db)):
     try:
+        _lock_workshop_session(db, session_no)
         session = start_session(db, session_no, actor="admin")
     except (SessionError, QuotaExceeded) as exc:
         db.rollback()
@@ -160,6 +173,7 @@ def start_session_endpoint(session_no: str, db: Session = Depends(get_db)):
 @router.post("/{session_no}/stop", response_model=SessionOut)
 def stop_session_endpoint(session_no: str, db: Session = Depends(get_db)):
     try:
+        _lock_workshop_session(db, session_no)
         session = stop_session(db, session_no, actor="admin")
     except SessionError as exc:
         db.rollback()
@@ -170,6 +184,7 @@ def stop_session_endpoint(session_no: str, db: Session = Depends(get_db)):
 @router.post("/{session_no}/restart", response_model=SessionOut)
 def restart_session_endpoint(session_no: str, db: Session = Depends(get_db)):
     try:
+        _lock_workshop_session(db, session_no)
         session = restart_session(db, session_no, actor="admin")
     except SessionError as exc:
         db.rollback()
@@ -184,6 +199,7 @@ def delete_session_endpoint(
     db: Session = Depends(get_db),
 ):
     try:
+        _lock_workshop_session(db, session_no)
         delete_session(db, session_no, purge_workspace=purge_workspace, actor="admin")
     except SessionError as exc:
         db.rollback()
@@ -341,5 +357,17 @@ def files_upload_endpoint(
             db, session_no, instance_no=instance_no, dir_path=dir_path,
             filename=file.filename or "unnamed", data=data, overwrite=overwrite,
         )
+    except SessionError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/{session_no}/files/assemble")
+def files_assemble_endpoint(session_no: str, instance_no: str | None = Form(default=None),
+                            dir_path: str = Form(default=""), upload_id: str = Form(...),
+                            filename: str = Form(...), count: int = Form(...), size: int = Form(...),
+                            db: Session = Depends(get_db)):
+    try:
+        return instance_file_assemble(db, session_no, instance_no=instance_no, dir_path=dir_path,
+                                      upload_id=upload_id, filename=filename, count=count, size=size)
     except SessionError as exc:
         raise _error(exc) from exc

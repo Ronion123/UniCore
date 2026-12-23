@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .image_policy import instance_grant
+from .image_policy import admit, instance_grant
 from .models import ImagePullTask, ImageVersion
 from .registry_security import PolicyError
 from .runtime_pulls import enqueue
@@ -285,13 +285,37 @@ def _release_runtime_options(db: Session, instance: Instance) -> dict:
     try:
         session = db.get(SessionRow, instance.session_id)
         release_id = getattr(session, "template_release_id", None) if session is not None else None
+        validation_id = ((getattr(session, "external_ref", None) or {}).get("workshop_validation")
+                         if session is not None and getattr(session, "platform_id", None) is None else None)
+        if validation_id:
+            from .models import WorkshopSave, WorkshopTask
+            try:
+                save_id = uuid.UUID(str(validation_id))
+            except (ValueError, TypeError):
+                raise PolicyError("工坊验证任务标识无效") from None
+            save = db.get(WorkshopSave, save_id)
+            task = db.get(WorkshopTask, save.task_id) if save else None
+            if (not save or not task or save.status != "succeeded" or save.validation_session_id != session.id
+                    or save.image_version_id != instance.image_version_id or session.platform_id is not None):
+                raise PolicyError("工坊验证任务与实例不匹配")
+            release_id = task.base_release_id
         if release_id is None:
             return {}
         release = db.get(TemplateRelease, release_id)
-    except Exception:  # noqa: BLE001 - 读取失败不阻断调度，用 Agent 默认值
+    except PolicyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - legacy instances may lack a release
+        if "validation_id" in locals() and validation_id:
+            raise PolicyError("无法读取工坊验证配置") from exc
         return {}
+    if release is None and validation_id:
+        raise PolicyError("工坊基础模板版本不存在")
     if release is None:
         return {}
+    if validation_id and release.status != "published":
+        raise PolicyError("工坊基础模板版本已停用")
+    if validation_id:
+        admit(db, db.get(ImageVersion, release.image_version_id), release=release)
     return {
         "mount_path": (release.mount_path or "/workspace").strip() or "/workspace",
         "command": release.command,

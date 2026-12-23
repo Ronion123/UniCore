@@ -6,24 +6,27 @@
 from __future__ import annotations
 
 import uuid
+import logging
 from datetime import datetime, timezone
 
 import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 
 from ..auth import require_admin
 from ..db import get_db
-from ..models import Image, ImageVersion, Registry
+from ..models import Image, ImageBuild, ImageVersion, Instance, Registry, Template, TemplateRelease, WorkshopSave, WorkshopTask
 from ..runtime_registry import HarborAdapter, RegistryAdapter, RegistryError
-from ..registry_security import PolicyError, decrypt, encrypt, host, repository
+from ..registry_security import DIGEST, PolicyError, decrypt, encrypt, host, repository
 from ..config import settings
 from ..runtime_agent_client import pull_image as agent_pull_image, RuntimeAgentError
 from ..schemas import (
     RegistryCreateIn,
     RegistryImportIn,
+    RegistryArtifactDeleteIn,
+    RegistryEmptyRepositoryDeleteIn,
     RegistryListOut,
     RegistryOut,
     RegistryRepositoryTagsOut,
@@ -32,6 +35,7 @@ from ..schemas import (
 )
 
 router = APIRouter(prefix="/runtime/registries", tags=["registries"], dependencies=[Depends(require_admin)])
+log = logging.getLogger(__name__)
 
 
 def _get_registry(db: Session, registry_id: uuid.UUID, *, lock=False) -> Registry:
@@ -53,6 +57,7 @@ def _out(row: Registry) -> RegistryOut:
         configured=bool(row.credential),
         health=row.health or {},
         insecure=row.insecure,
+        workshop_default=row.workshop_default,
         status=row.status,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -112,6 +117,12 @@ def create_registry(body: RegistryCreateIn, db: Session = Depends(get_db)):
 @router.patch("/{registry_id}", response_model=RegistryOut)
 def update_registry(registry_id: uuid.UUID, body: RegistryUpdateIn, db: Session = Depends(get_db)):
     row = _get_registry(db, registry_id, lock=True)
+    pending = db.scalar(select(WorkshopSave.id).where(WorkshopSave.registry_id == row.id,
+                        WorkshopSave.status.in_(("queued", "stopping", "saving", "pushing"))))
+    if pending:
+        raise HTTPException(409, "该仓库有进行中的工坊保存任务，请完成后再修改配置")
+    if row.workshop_default and (body.status == "disabled" or (body.type is not None and body.type != "harbor") or ("project" in body.model_fields_set and not body.project)):
+        raise HTTPException(409, "请先将工坊默认仓库切换到其他 Harbor")
     binding = (row.endpoint, row.type, row.project, row.username)
     changes = body.model_dump(exclude_unset=True)
     if "project" in changes:
@@ -153,9 +164,38 @@ def update_registry(registry_id: uuid.UUID, body: RegistryUpdateIn, db: Session 
     return _out(row)
 
 
+@router.post("/{registry_id}/workshop-default", response_model=RegistryOut)
+def set_workshop_default(registry_id: uuid.UUID, db: Session = Depends(get_db)):
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('workshop:default-registry', 0))"))
+    row = _get_registry(db, registry_id, lock=True)
+    if row.status != "active" or row.type != "harbor" or not row.project:
+        raise HTTPException(422, "工坊默认仓库必须是启用且配置了项目的 Harbor")
+    _validate(row)
+    db.execute(update(Registry).where(Registry.workshop_default.is_(True)).values(workshop_default=False))
+    db.flush()
+    row.workshop_default = True
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
+@router.delete("/{registry_id}/workshop-default", response_model=RegistryOut)
+def clear_workshop_default(registry_id: uuid.UUID, db: Session = Depends(get_db)):
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('workshop:default-registry', 0))"))
+    row = _get_registry(db, registry_id, lock=True)
+    row.workshop_default = False
+    db.commit()
+    db.refresh(row)
+    return _out(row)
+
+
 @router.delete("/{registry_id}", status_code=204)
 def delete_registry(registry_id: uuid.UUID, db: Session = Depends(get_db)):
     row = _get_registry(db, registry_id, lock=True)
+    if row.workshop_default:
+        raise HTTPException(409, "请先切换工坊默认仓库")
+    if db.scalar(select(WorkshopSave.id).where(WorkshopSave.registry_id == row.id)):
+        raise HTTPException(409, "该仓库已被工坊保存记录引用")
     # 被镜像版本引用时不允许删（保证来源可追溯）
     used = db.scalar(
         select(ImageVersion.id).where(ImageVersion.registry_id == row.id)
@@ -248,6 +288,61 @@ def artifacts(registry_id: uuid.UUID, repository: str, db: Session = Depends(get
         return adapter.artifacts(repository)
 
 
+@router.post("/{registry_id}/artifacts/delete", status_code=204)
+def delete_artifact(registry_id: uuid.UUID, body: RegistryArtifactDeleteIn, db: Session = Depends(get_db)):
+    row = _get_registry(db, registry_id, lock=True)
+    if row.type != "harbor" or row.status != "active" or not row.project:
+        raise HTTPException(422, "仅支持删除启用的 Harbor 项目制品")
+    if row.insecure or not row.endpoint.startswith("https://"):
+        raise HTTPException(422, "删除操作要求使用受信任的 HTTPS 仓库")
+    repo = repository(body.repository, row.project)
+    if body.confirm_name != repo or not DIGEST.fullmatch(body.digest):
+        raise HTTPException(422, "确认名称或摘要不匹配")
+    if not body.username.strip() or body.username != body.username.strip():
+        raise HTTPException(422, "请输入 Harbor 账号")
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+               {"key": "workshop:repository:" + host(row.endpoint) + ":" + repo})
+    # Consider aliases of the same repo and OCI indexes conservatively.
+    ref = f"{host(row.endpoint)}/{repo}@{body.digest}"
+    known_refs = [ref, *[f"{host(row.endpoint)}/{repo}:{tag}" for tag in body.expected_tags]]
+    if "latest" in body.expected_tags:
+        known_refs.append(f"{host(row.endpoint)}/{repo}")
+    versions = list(db.scalars(select(ImageVersion).where(or_(
+        ImageVersion.image_ref.in_(known_refs),
+        (ImageVersion.repository == repo) & or_(ImageVersion.digest == body.digest,
+            ImageVersion.extras["index_digest"].as_string() == body.digest),
+    )).with_for_update()).all())
+    version_ids = [v.id for v in versions]
+    for version in versions:
+        image = db.get(Image, version.image_id, with_for_update=True)
+        if not image or image.deleted_at is None or version.status != "disabled":
+            raise HTTPException(409, "该制品仍有未删除或未停用的平台注册版本")
+    if (db.scalar(select(TemplateRelease.id).join(Template, Template.id == TemplateRelease.template_id).where(
+                Template.deleted_at.is_(None), or_(TemplateRelease.image_ref.in_(known_refs),
+                TemplateRelease.image_version_id.in_(version_ids))).limit(1))
+            or db.scalar(select(Instance.id).where(Instance.deleted_at.is_(None),
+                or_(Instance.image_ref.in_(known_refs), Instance.image_version_id.in_(version_ids))).limit(1))
+            or db.scalar(select(WorkshopTask.id).where(WorkshopTask.closed_at.is_(None),
+                WorkshopTask.base_image_version_id.in_(version_ids)).limit(1))):
+        raise HTTPException(409, "该制品已登记或被模板、实例引用，不能从 Harbor 删除")
+    if (db.scalar(select(WorkshopSave.id).where(WorkshopSave.repository == repo,
+                    WorkshopSave.status.in_(("queued", "stopping", "saving", "pushing"))).limit(1))
+            or db.scalar(select(ImageBuild.id).where(ImageBuild.repository == repo,
+                    ImageBuild.status.in_(("queued", "building", "pushing"))).limit(1))
+            or db.scalar(select(ImageBuild.id).where(ImageBuild.base_image_version_id.in_(version_ids),
+                    ImageBuild.status.in_(("queued", "building", "pushing"))).limit(1))):
+        raise HTTPException(409, "该制品存在进行中的工坊或构建任务")
+    # Credentials are used only for this request and are neither stored nor logged.
+    with HarborAdapter(row.endpoint, project=row.project, username=body.username,
+                       password=body.password.get_secret_value(), insecure=False) as adapter:
+        adapter.delete_artifact(repo, body.digest, body.expected_tags)
+    for version in versions:
+        version.extras = {**(version.extras or {}), "harbor_deleted_at": datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    log.info("Harbor artifact deleted registry=%s repository=%r digest=%s user=%r", row.id, repo, body.digest, body.username)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/{registry_id}/tags", response_model=RegistryRepositoryTagsOut)
 def list_repository_tags(registry_id: uuid.UUID, repository: str, db: Session = Depends(get_db)):
     row = _get_registry(db, registry_id)
@@ -259,12 +354,35 @@ def list_repository_tags(registry_id: uuid.UUID, repository: str, db: Session = 
     return RegistryRepositoryTagsOut(registry_id=row.id, repository=repository, tags=tags)
 
 
+@router.post("/{registry_id}/repositories/delete-empty", status_code=204)
+def delete_empty_repository(registry_id: uuid.UUID, body: RegistryEmptyRepositoryDeleteIn, db: Session = Depends(get_db)):
+    row = _get_registry(db, registry_id, lock=True)
+    if row.type != "harbor" or row.status != "active" or not row.project or row.insecure or not row.endpoint.startswith("https://"):
+        raise HTTPException(422, "仅支持受信任 HTTPS 的启用 Harbor 项目")
+    repo = repository(body.repository, row.project)
+    if body.confirm_name != repo or not body.username.strip() or body.username != body.username.strip():
+        raise HTTPException(422, "确认名称或账号不正确")
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+               {"key": "workshop:repository:" + host(row.endpoint) + ":" + repo})
+    if (db.scalar(select(ImageVersion.id).join(Image).where(Image.deleted_at.is_(None), ImageVersion.repository == repo).limit(1))
+            or db.scalar(select(WorkshopSave.id).where(WorkshopSave.repository == repo, WorkshopSave.status.in_(("queued", "stopping", "saving", "pushing"))).limit(1))
+            or db.scalar(select(ImageBuild.id).where(ImageBuild.repository == repo, ImageBuild.status.in_(("queued", "building", "pushing"))).limit(1))):
+        raise HTTPException(409, "仓库仍有平台注册版本或进行中的任务")
+    with HarborAdapter(row.endpoint, project=row.project, username=body.username,
+                       password=body.password.get_secret_value(), insecure=False) as adapter:
+        adapter.delete_empty_repository(repo)
+    log.info("Empty Harbor repository deleted registry=%s repository=%r user=%r", row.id, repo, body.username)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/{registry_id}/import")
 def import_from_registry(registry_id: uuid.UUID, body: RegistryImportIn, db: Session = Depends(get_db)):
     """把 registry 中的 ``repository:tag`` 导入为镜像版本（幂等按 digest）。"""
-    row = _get_registry(db, registry_id)
+    row = _get_registry(db, registry_id, lock=True)
     binding = (row.endpoint, row.type, row.project, row.credential)
     repo = repository(body.repository.strip("/"), row.project)
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+               {"key": "workshop:repository:" + host(row.endpoint) + ":" + repo})
     index = None
     tag = body.tag.strip()
     # 查 manifest 拿 digest 与大小
@@ -286,10 +404,12 @@ def import_from_registry(registry_id: uuid.UUID, body: RegistryImportIn, db: Ses
     # 已有同 registry+repo+digest 的版本则直接返回（幂等）
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"), {"key": f"{row.id}/{repo}"})
     existing = db.scalar(
-        select(ImageVersion).where(
+        select(ImageVersion).join(Image, Image.id == ImageVersion.image_id).where(
             ImageVersion.registry_id == row.id,
             ImageVersion.repository == repo,
             ImageVersion.digest == manifest.digest,
+            Image.deleted_at.is_(None),
+            ImageVersion.extras["harbor_deleted_at"].as_string().is_(None),
         )
     )
     if existing is not None:

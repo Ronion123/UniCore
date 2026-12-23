@@ -267,6 +267,18 @@ def upload_file(
     return response.json()
 
 
+def assemble_upload(instance_id: str, *, dir_path: str, upload_id: str, filename: str,
+                    count: int, size: int, endpoint: str | None = None) -> dict[str, Any]:
+    try:
+        response = httpx.post(_url(f"/v1/instances/{instance_id}/files/assemble", endpoint),
+                              headers=_headers(), data={"dir_path": dir_path, "upload_id": upload_id,
+                              "filename": filename, "count": str(count), "size": str(size)}, timeout=600)
+    except httpx.HTTPError as exc:
+        raise RuntimeAgentError(f"Runtime Agent 不可达：{exc}", status_code=503) from exc
+    _raise(response)
+    return response.json()
+
+
 def read_file_content(instance_id: str, *, path: str, endpoint: str | None = None) -> dict[str, Any]:
     response = httpx.get(
         _url(f"/v1/instances/{instance_id}/files/content", endpoint),

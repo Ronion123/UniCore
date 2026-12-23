@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 
 class ORM(BaseModel):
@@ -581,6 +581,7 @@ class RegistryOut(BaseModel):
     endpoint: str
     username: str | None = None
     insecure: bool = False
+    workshop_default: bool = False
     status: str
     created_at: datetime
     updated_at: datetime
@@ -601,6 +602,22 @@ class RegistryRepositoryTagsOut(BaseModel):
     registry_id: uuid.UUID
     repository: str
     tags: list[str]
+
+
+class RegistryArtifactDeleteIn(BaseModel):
+    repository: str = Field(min_length=3, max_length=300)
+    digest: str = Field(min_length=71, max_length=71)
+    expected_tags: list[str] = Field(max_length=1000)
+    confirm_name: str = Field(min_length=3, max_length=300)
+    username: str = Field(min_length=1, max_length=120)
+    password: SecretStr = Field(min_length=1, max_length=512, repr=False)
+
+
+class RegistryEmptyRepositoryDeleteIn(BaseModel):
+    repository: str = Field(min_length=3, max_length=300)
+    confirm_name: str = Field(min_length=3, max_length=300)
+    username: str = Field(min_length=1, max_length=120)
+    password: SecretStr = Field(min_length=1, max_length=512, repr=False)
 
 
 class RegistryImportIn(BaseModel):

@@ -214,6 +214,59 @@ def test_binary_read_is_415(tmp_path):
     assert exc.value.status_code == 415
 
 
+def test_chunked_upload_assembles_without_overwriting(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+    upload_id = "a" * 32
+    parts = workspace / (".uc-upload-" + upload_id)
+    parts.mkdir()
+    (parts / "000000.part").write_bytes(b"hello")
+    (parts / "000001.part").write_bytes(b" world")
+    with pytest.raises(RuntimeAgentServiceError):
+        service.assemble_upload(INSTANCE_ID, "", upload_id, "app.tar", 2, 99)
+    assert not (workspace / "app.tar").exists()
+    entry = service.assemble_upload(INSTANCE_ID, "", upload_id, "app.tar", 2, 11)
+    assert entry["size"] == 11 and (workspace / "app.tar").read_bytes() == b"hello world"
+    assert not parts.exists()
+    parts.mkdir()
+    (parts / "000000.part").write_bytes(b"new")
+    with pytest.raises(RuntimeAgentServiceError) as exc:
+        service.assemble_upload(INSTANCE_ID, "", upload_id, "app.tar", 1, 3)
+    assert exc.value.status_code == 409
+    assert (workspace / "app.tar").read_bytes() == b"hello world"
+
+
+def test_chunked_upload_rejects_invalid_paths_and_parts(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+    upload_id = "b" * 32
+    parts = workspace / (".uc-upload-" + upload_id)
+    parts.mkdir()
+    (parts / "000000.part").write_bytes(b"data")
+    for directory, key, filename, count, size in [
+        ("", "../bad", "file", 1, 4), ("../outside", upload_id, "file", 1, 4),
+        ("", upload_id, "../file", 1, 4), ("", upload_id, "file", 2, 4),
+        ("", upload_id, "file", 1, 0),
+    ]:
+        with pytest.raises(RuntimeAgentServiceError):
+            service.assemble_upload(INSTANCE_ID, directory, key, filename, count, size)
+    assert (parts / "000000.part").read_bytes() == b"data"
+
+
+def test_chunked_upload_does_not_remove_existing_temp_file(tmp_path):
+    service = _service(tmp_path, _FakeDocker())
+    workspace = _workspace(service)
+    upload_id = "c" * 32
+    parts = workspace / (".uc-upload-" + upload_id)
+    parts.mkdir()
+    (parts / "000000.part").write_bytes(b"data")
+    temp = workspace / (".uc-assemble-" + upload_id)
+    temp.write_bytes(b"original")
+    with pytest.raises(RuntimeAgentServiceError):
+        service.assemble_upload(INSTANCE_ID, "", upload_id, "result", 1, 4)
+    assert temp.read_bytes() == b"original"
+
+
 # ---------------------------------------------------------------------------
 # 容器生命周期
 # ---------------------------------------------------------------------------

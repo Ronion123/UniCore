@@ -211,7 +211,8 @@ def _run_build(client, build: ImageBuild) -> str:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def _push_and_digest(client, build: ImageBuild, local_tag: str, repo: str, host_: str) -> str:
+def _push_and_digest(client, build: ImageBuild, local_tag: str, repo: str, host_: str,
+                     *, require_empty_repo: bool = False) -> str:
     """用 publisher robot 换 registry token → 校验 tag 未占用 → push → 校验 digest。"""
     try:
         creds = read_secret(settings.registry_publish_file)
@@ -236,6 +237,13 @@ def _push_and_digest(client, build: ImageBuild, local_tag: str, repo: str, host_
             token = token_resp.json()["token"]
             manifest = f"/v2/{repo}/manifests/{build.tag}"
             headers = {"Authorization": "Bearer " + token, "Accept": BUILD_ACCEPT}
+
+            if require_empty_repo:
+                listing = http.get(f"/v2/{repo}/tags/list", headers=headers)
+                if listing.status_code == 200 and listing.json().get("tags"):
+                    raise BuildError("目标仓库已有镜像，请更换仓库名称")
+                if listing.status_code not in (200, 404):
+                    raise BuildError(f"无法检查目标仓库（HTTP {listing.status_code}）")
 
             pre = http.head(manifest, headers=headers)
             if pre.status_code != 404:

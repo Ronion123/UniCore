@@ -178,6 +178,7 @@ def create_session(
     image_version_id: uuid.UUID | None = None,
     template_code: str | None = None,
     template_release_id: uuid.UUID | None = None,
+    validation_release_id: uuid.UUID | None = None,
     platform_id: uuid.UUID | None = None,
     resource_profile_id: uuid.UUID | None = None,
     external_ref: dict | None = None,
@@ -201,7 +202,16 @@ def create_session(
     # 1) 模板解析（若提供）
     release = None
     template = None
-    if template_release_id is not None:
+    if validation_release_id is not None:
+        if platform_id is not None or template_release_id is not None or image_version_id is None:
+            raise SessionError("验证环境参数不合法", status_code=422)
+        release = get_release(db, validation_release_id)
+        if release.status != "published":
+            raise SessionError("基础模板版本不可用", status_code=422)
+        template = get_template(db, release.template_id)
+        if template.status != "published":
+            raise SessionError("基础模板不可用", status_code=422)
+    elif template_release_id is not None:
         release = get_release(db, template_release_id)
         if release.status != "published":
             raise SessionError("模板版本未发布", status_code=422)
@@ -229,7 +239,12 @@ def create_session(
         access_path = None
 
     # 3) 镜像
-    if release is not None:
+    if validation_release_id is not None:
+        version = db.get(ImageVersion, image_version_id)
+        if version is None or version.status != "published":
+            raise SessionError("验证镜像不可用", status_code=422)
+        image_ref = version.image_ref
+    elif release is not None:
         version = db.get(ImageVersion, release.image_version_id) if release.image_version_id else None
         image_ref = release.image_ref
         image_version_id = release.image_version_id
@@ -242,7 +257,7 @@ def create_session(
             raise SessionError("镜像未发布或已删除", status_code=422)
         image_ref = version.image_ref
 
-    private = admit(db, version, release=release)
+    private = admit(db, version, release=None if validation_release_id is not None else release)
 
     # 4) 规格：显式覆盖 > 资源规格 > 模板发布版本 > 系统默认
     profile = None
@@ -278,7 +293,7 @@ def create_session(
         external_user_id=actor_id,
         external_ref=external_ref or {},
         template_code=(template.code if template is not None else (template_code or "").strip() or None),
-        template_release_id=release.id if release is not None else None,
+        template_release_id=release.id if release is not None and validation_release_id is None else None,
         platform_id=platform_id,
         status="pending",
         ttl_seconds=ttl * 60,
@@ -674,5 +689,16 @@ def instance_file_upload(
             overwrite=overwrite,
             endpoint=_agent_endpoint(db, instance),
         )
+    except RuntimeAgentError as exc:
+        raise SessionError(str(exc), status_code=exc.status_code) from exc
+
+
+def instance_file_assemble(db: Session, session_no: str, *, instance_no: str | None,
+                           dir_path: str, upload_id: str, filename: str, count: int, size: int):
+    from .runtime_agent_client import assemble_upload
+    instance = _instance_for_files(db, session_no, instance_no)
+    try:
+        return assemble_upload(str(instance.id), dir_path=dir_path, upload_id=upload_id, filename=filename,
+                               count=count, size=size, endpoint=_agent_endpoint(db, instance))
     except RuntimeAgentError as exc:
         raise SessionError(str(exc), status_code=exc.status_code) from exc

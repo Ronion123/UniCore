@@ -89,6 +89,26 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/uc-private/ca.crt:/private/ca.crt:ro
       - /data/uc-private/publisher.json:/private/publisher.json:ro
+  workshop-worker:
+    restart: unless-stopped
+    image: unicore/api:local
+    depends_on:
+      pg:
+        condition: service_healthy
+    command: python -m app.runtime_workshop
+    environment:
+      DATABASE_URL: postgresql+psycopg://uclab:${POSTGRES_PASSWORD:?}@pg:5432/uclab
+      RUNTIME_AGENT_URL: http://agent:8100
+      RUNTIME_AGENT_TOKEN: ${RUNTIME_AGENT_TOKEN:?}
+      RUNTIME_MANAGED_LABEL: com.unicore.lab.managed
+      RUNTIME_AGENT_ID: uc-harbor-lab
+      REGISTRY_CA_FILE: /private/ca.crt
+      REGISTRY_PUBLISH_FILE: /private/publisher.json
+    volumes:
+      - ../../app:/app/app:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/uc-private/ca.crt:/private/ca.crt:ro
+      - /data/uc-private/publisher.json:/private/publisher.json:ro
   gateway:
     restart: unless-stopped
     image: goharbor/nginx-photon:v2.16.0

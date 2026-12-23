@@ -13,14 +13,14 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from ..auth import require_admin
 from ..db import get_db
 from ..image_policy import admit
 from ..models import Image, ImageBuild, ImageVersion, Registry
-from ..registry_security import PolicyError, repository
+from ..registry_security import PolicyError, host, repository
 from ..runtime_builds import compose_dockerfile, validate_build_name, validate_tag, validate_version
 from ..schemas import ImageBuildCreateIn, ImageBuildListOut, ImageBuildOut
 
@@ -94,7 +94,7 @@ def create_image_build(body: ImageBuildCreateIn, db: Session = Depends(get_db)) 
     if not image_name or len(image_name) > 120:
         raise HTTPException(422, "镜像名称必填，最长 120 位")
 
-    registry = db.get(Registry, body.registry_id)
+    registry = db.get(Registry, body.registry_id, with_for_update=True)
     if registry is None:
         raise HTTPException(404, "目标仓库不存在")
     if registry.type != "harbor" or registry.status != "active" or not registry.project:
@@ -105,6 +105,8 @@ def create_image_build(body: ImageBuildCreateIn, db: Session = Depends(get_db)) 
     except PolicyError as exc:
         raise HTTPException(422, f"仓库路径不合法：{exc}") from exc
 
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+               {"key": "workshop:repository:" + host(registry.endpoint) + ":" + repo})
     base = db.get(ImageVersion, body.base_image_version_id)
     if base is None:
         raise HTTPException(404, "基础镜像版本不存在")

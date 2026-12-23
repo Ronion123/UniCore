@@ -95,6 +95,7 @@ class Registry(Base, TimestampMixin):
     credential: Mapped[str | None] = mapped_column(Text)
     health: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     insecure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    workshop_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", server_default=text("'active'")
     )
@@ -202,6 +203,46 @@ class Session(Base, TimestampMixin):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_reason: Mapped[str | None] = mapped_column(String(32))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkshopTask(Base, TimestampMixin):
+    """An isolated customization session pinned to a published template release."""
+
+    __tablename__ = "workshop_task"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_template_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("template.id"), nullable=False)
+    base_release_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("template_release.id"), nullable=False)
+    base_image_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("image_version.id"), nullable=False)
+    base_digest: Mapped[str] = mapped_column(String(80), nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("session.id"), nullable=False, unique=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkshopSave(Base, TimestampMixin):
+    __tablename__ = "workshop_save"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), **UUID_PK)
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workshop_task.id"), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    registry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("registry.id"), nullable=False)
+    repository: Mapped[str] = mapped_column(String(300), nullable=False)
+    tag: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    image_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
+    error: Mapped[str | None] = mapped_column(Text)
+    digest: Mapped[str | None] = mapped_column(String(80))
+    image_version_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("image_version.id"))
+    validation_session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("session.id"))
+    validation_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("template.id"))
+    template_release_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("template_release.id"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Workspace(Base, TimestampMixin):

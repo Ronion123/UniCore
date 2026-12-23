@@ -98,11 +98,12 @@ export default function NewSessionModal() {
         >
           <Select
             showSearch
-            optionFilterProp="label"
+            optionFilterProp="searchText"
             placeholder={published.length ? '选择已发布模板' : '暂无已发布模板，请先到「模板」发布版本'}
             options={published.map((t) => ({
               value: t.code,
-              label: `${t.code} · ${t.name}（v${t.latest_release?.version}）`,
+              label: `${t.name}（v${t.latest_release?.version}）`,
+              searchText: `${t.name} ${t.code}`,
             }))}
           />
         </Form.Item>

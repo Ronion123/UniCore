@@ -12,13 +12,14 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..auth import require_admin
 from ..db import get_db
 from ..image_policy import admit
-from ..models import Image, ImagePullTask, ImageVersion, ResourceProfile
+from ..models import Image, ImageBuild, ImagePullTask, ImageVersion, Instance, Registry, ResourceProfile, Template, TemplateRelease, WorkshopSave, WorkshopTask
 from ..registry_security import PolicyError
 from ..runtime_pulls import enqueue, target
 from ..schemas import (
@@ -167,6 +168,13 @@ def list_images(db: Session = Depends(get_db)):
     return ImageListOut(items=items, total=len(items))
 
 
+@router.get("/images/archived", response_model=ImageListOut)
+def archived_images(db: Session = Depends(get_db)):
+    images = list(db.scalars(select(Image).where(Image.deleted_at.is_not(None)).order_by(Image.deleted_at.desc())).all())
+    rows = list(db.scalars(select(ImageVersion).where(ImageVersion.image_id.in_([i.id for i in images]))).all()) if images else []
+    return ImageListOut(items=[_image_out(i, [v for v in rows if v.image_id == i.id]) for i in images], total=len(images))
+
+
 @router.post("/images", response_model=ImageOut, status_code=201)
 def create_image(body: ImageCreate, db: Session = Depends(get_db)):
     name = body.name.strip()
@@ -222,7 +230,10 @@ def update_image(image_id: uuid.UUID, body: ImageUpdate, db: Session = Depends(g
 
 @router.delete("/images/{image_id}", status_code=204)
 def delete_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
-    image = _get_image(db, image_id)
+    image = db.get(Image, image_id, with_for_update=True)
+    if image is None or image.deleted_at is not None:
+        raise HTTPException(404, "镜像不存在")
+    list(db.scalars(select(ImageVersion).where(ImageVersion.image_id == image.id).with_for_update()).all())
     published = db.scalar(
         select(ImageVersion.id).where(
             ImageVersion.image_id == image.id,
@@ -231,10 +242,34 @@ def delete_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
     )
     if published is not None:
         raise HTTPException(409, "镜像存在已发布版本，请先停用所有已发布版本后再删除")
+    versions = select(ImageVersion.id).where(ImageVersion.image_id == image.id)
+    if (db.scalar(select(TemplateRelease.id).join(Template).where(Template.deleted_at.is_(None), TemplateRelease.image_version_id.in_(versions)).limit(1))
+            or db.scalar(select(Instance.id).where(Instance.deleted_at.is_(None), Instance.image_version_id.in_(versions)).limit(1))
+            or db.scalar(select(WorkshopTask.id).where(WorkshopTask.closed_at.is_(None), WorkshopTask.base_image_version_id.in_(versions)).limit(1))
+            or db.scalar(select(WorkshopSave.id).where(WorkshopSave.image_version_id.in_(versions), WorkshopSave.status.in_(("queued", "stopping", "saving", "pushing"))).limit(1))
+            or db.scalar(select(ImageBuild.id).where(ImageBuild.base_image_version_id.in_(versions), ImageBuild.status.in_(("queued", "building", "pushing"))).limit(1))
+            or db.scalar(select(ImagePullTask.id).where(ImagePullTask.version_id.in_(versions), ImagePullTask.status.in_(("queued", "pulling", "running"))).limit(1))):
+        raise HTTPException(409, "镜像仍被有效模板、实例或进行中任务引用，无法解除登记")
     image.deleted_at = _now()
     db.add(image)
     db.commit()
     return Response(status_code=204)
+
+
+@router.post("/images/{image_id}/restore-registration", response_model=ImageOut)
+def restore_registration(image_id: uuid.UUID, db: Session = Depends(get_db)):
+    image = db.get(Image, image_id, with_for_update=True)
+    if not image or image.deleted_at is None:
+        raise HTTPException(409, "该镜像未解除登记")
+    _ensure_name_unique(db, image.name, exclude_image_id=image.id)
+    if db.scalar(select(ImageVersion.id).where(ImageVersion.image_id == image.id, ImageVersion.status == "published").limit(1)):
+        raise HTTPException(409, "历史记录存在已发布版本，请先处理后再恢复登记")
+    image.deleted_at = None
+    image.status = "disabled"
+    db.commit()
+    db.refresh(image)
+    versions = list(db.scalars(select(ImageVersion).where(ImageVersion.image_id == image.id)).all())
+    return _image_out(image, versions)
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +279,9 @@ def delete_image(image_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.post("/images/{image_id}/versions", response_model=ImageVersionOut, status_code=201)
 def create_image_version(image_id: uuid.UUID, body: ImageVersionCreate, db: Session = Depends(get_db)):
-    image = _get_image(db, image_id)
+    image = db.get(Image, image_id, with_for_update=True)
+    if image is None or image.deleted_at is not None:
+        raise HTTPException(404, "镜像不存在")
     version = body.version.strip()
     exists = db.scalar(
         select(ImageVersion.id).where(
@@ -296,7 +333,9 @@ def update_image_version(version_id: uuid.UUID, body: ImageVersionUpdate, db: Se
 
 @router.post("/versions/{version_id}/publish", response_model=ImageVersionOut)
 def publish_image_version(version_id: uuid.UUID, db: Session = Depends(get_db)):
-    row = _get_version(db, version_id)
+    row = db.get(ImageVersion, version_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "镜像版本不存在")
     if row.status == "published":
         return _version_out(row)
     if row.status != "draft":
@@ -332,6 +371,43 @@ def disable_image_version(version_id: uuid.UUID, db: Session = Depends(get_db)):
     if image is not None and image.deleted_at is None and still_published is None:
         image.status = "disabled"
         db.add(image)
+    db.commit()
+    db.refresh(row)
+    return _version_out(row)
+
+
+class RestoreVersionIn(BaseModel):
+    confirmed: bool = False
+
+
+@router.post("/versions/{version_id}/restore", response_model=ImageVersionOut)
+def restore_image_version(version_id: uuid.UUID, body: RestoreVersionIn, db: Session = Depends(get_db)):
+    from .registries import _adapter
+    from ..runtime_registry import HarborAdapter, RegistryError
+    if not body.confirmed:
+        raise HTTPException(422, "请确认恢复后关联已发布模板可能重新可用")
+    row = db.get(ImageVersion, version_id, with_for_update=True)
+    if not row or row.status != "disabled":
+        raise HTTPException(409, "只有已停用版本可以恢复")
+    image = db.get(Image, row.image_id, with_for_update=True)
+    if not image or image.deleted_at is not None:
+        raise HTTPException(409, "镜像已解除登记，不能恢复版本")
+    admit(db, row, publishing=True)
+    registry = db.get(Registry, row.registry_id) if row.registry_id else None
+    if not registry or registry.type != "harbor":
+        raise HTTPException(422, "目前仅支持恢复 Harbor 镜像版本")
+    try:
+        with _adapter(registry) as adapter:
+            if not isinstance(adapter, HarborAdapter):
+                raise HTTPException(422, "仅支持 Harbor")
+            manifest, _ = adapter.resolve(row.repository, row.digest, row.digest)
+            if manifest.digest != row.digest:
+                raise HTTPException(409, "仓库摘要不一致")
+    except RegistryError as exc:
+        raise HTTPException(exc.status_code, "无法验证原镜像摘要，请检查 Harbor 中的制品") from exc
+    row.status = "published"
+    row.published_at = _now()
+    image.status = "published"
     db.commit()
     db.refresh(row)
     return _version_out(row)

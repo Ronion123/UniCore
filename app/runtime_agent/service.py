@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -468,6 +469,61 @@ class RuntimeAgentService:
             if temp.exists():
                 temp.unlink(missing_ok=True)
         return self._file_entry(target, rel / safe_name)
+
+    def assemble_upload(self, instance_id: str, dir_relative: str, upload_id: str,
+                        filename: str, count: int, size: int) -> dict[str, Any]:
+        """Assemble separately uploaded bounded parts without loading the file into memory."""
+        if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+            raise RuntimeAgentServiceError("上传标识无效", status_code=422)
+        if not (1 <= count <= 128 and 0 < size <= 4 * 1024**3):
+            raise RuntimeAgentServiceError("上传数量或大小超出限制", status_code=422)
+        if (not filename or filename != Path(filename).name or filename in (".", "..")
+                or "\x00" in filename or len(filename) > 200):
+            raise RuntimeAgentServiceError("非法文件名", status_code=422)
+        _, rel, directory = self._resolve_workspace_path(instance_id, dir_relative)
+        if not directory.is_dir():
+            raise RuntimeAgentServiceError("上传目录不存在", status_code=404)
+        part_path = (rel / (".uc-upload-" + upload_id)).as_posix()
+        _, _, parts = self._resolve_workspace_path(instance_id, part_path)
+        if not parts.is_dir():
+            raise RuntimeAgentServiceError("上传分片不存在", status_code=404)
+        expected = [f"{index:06d}.part" for index in range(count)]
+        if {item.name for item in parts.iterdir()} != set(expected):
+            raise RuntimeAgentServiceError("上传分片不完整", status_code=409)
+        target = directory / filename
+        if target.exists() or target.is_symlink():
+            raise RuntimeAgentServiceError("同名文件已存在", status_code=409)
+        temporary = directory / (".uc-assemble-" + upload_id)
+        written = 0
+        created = False
+        try:
+            with temporary.open("xb") as output:
+                created = True
+                for name in expected:
+                    fd = os.open(parts / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                    with os.fdopen(fd, "rb") as source:
+                        part_size = os.fstat(source.fileno()).st_size
+                        if not 0 < part_size <= 32 * 1024**2:
+                            raise RuntimeAgentServiceError("上传分片大小无效", status_code=422)
+                        written += part_size
+                        if written > size:
+                            raise RuntimeAgentServiceError("上传文件大小不符", status_code=422)
+                        shutil.copyfileobj(source, output, 1024 * 1024)
+            if written != size:
+                raise RuntimeAgentServiceError("上传文件大小不符", status_code=422)
+            try:
+                os.link(temporary, target, follow_symlinks=False)
+            except FileExistsError as exc:
+                raise RuntimeAgentServiceError("同名文件已存在", status_code=409) from exc
+        except FileExistsError as exc:
+            raise RuntimeAgentServiceError("上传临时文件已存在", status_code=409) from exc
+        finally:
+            if created:
+                temporary.unlink(missing_ok=True)
+        for name in expected:
+            (parts / name).unlink()
+        parts.rmdir()
+        return self._file_entry(target, rel / filename)
 
     # ------------------------------------------------------------------
     # 文本文件读写

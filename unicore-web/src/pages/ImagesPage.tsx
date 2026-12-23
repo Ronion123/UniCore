@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { App as AntdApp, Form, Input, InputNumber, Modal } from 'antd';
-import { BuildOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
-import type { ImageOut, ImageVersion, ImagePullTask } from '../api/types';
+import type { ImageOut, ImageVersion, ImagePullTask, TemplateOut } from '../api/types';
 import { useAsync } from '../hooks/useAsync';
 import { Chip, Empty, LoadingBlock, PageHead } from '../components/ui';
 import { fmtSize, shortDigest, shortRef } from '../utils/format';
@@ -86,15 +85,12 @@ export default function ImagesPage() {
     <>
       <PageHead
         title="镜像"
-        subtitle="镜像与版本：版本中的 image_ref 与 digest 是实际运行内容；发布后固定，供模板版本选用。版本查看 / 发布 / 预热 / 停用都在行内「版本管理」里；可用「构建镜像」从 Dockerfile 构建并推送到 Harbor。"
+        subtitle="管理已登记的镜像与版本，发布后的版本固定摘要供模板选用。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
               <ReloadOutlined /> 刷新
             </button>
-            <Link className="btn btn--sm" to="/image-builds?new=1">
-              <BuildOutlined /> 构建镜像
-            </Link>
             <button className="btn btn--primary" type="button" onClick={() => setImageModal({ image: null })}>
               <PlusOutlined /> 登记镜像
             </button>
@@ -282,7 +278,7 @@ export default function ImagesPage() {
 /* 镜像版本管理（版本查看 / 编辑草稿 / 发布 / 预热 / 停用）                 */
 /* ------------------------------------------------------------------ */
 
-function ImageVersionsModal({
+export function ImageVersionsModal({
   image,
   onClose,
   onReload,
@@ -297,6 +293,19 @@ function ImageVersionsModal({
 }) {
   const { message, modal } = AntdApp.useApp();
   const [warming, setWarming] = useState<Record<string, boolean>>({});
+
+  async function restoreVersion(v: ImageVersion) {
+    try {
+      const data = await api.get<{ items: TemplateOut[] }>('/templates');
+      const affected = data.items.filter(t => t.status === 'published' && t.releases.some(r => r.status === 'published' && r.image_version_id === v.id));
+      const detail = affected.length ? affected.map(t => `${t.name}（${t.authorized_platform_ids.length} 个已授权平台）`).join('、') : '当前没有关联的已发布模板';
+      modal.confirm({ title: '恢复并发布镜像版本', content: `平台将核验原摘要。${detail}。恢复后，关联的已发布模板及其授权可能重新可用。确认继续？`,
+        okText: '确认恢复', onOk: async () => {
+          try { await api.post(`/versions/${encodeURIComponent(v.id)}/restore`, { confirmed: true }); message.success('版本已恢复发布'); onReload(); }
+          catch (e) { message.error((e as Error).message); }
+        } });
+    } catch (e) { message.error((e as Error).message); }
+  }
 
   function publishVersion(v: ImageVersion) {
     api
@@ -446,7 +455,7 @@ function ImageVersionsModal({
                             停用
                           </button>
                         ) : null}
-                        {!isDraft && !isPublished ? <span className="muted">—</span> : null}
+                        {!isDraft && !isPublished ? <button className="act-link" type="button" onClick={() => restoreVersion(v)}>恢复使用</button> : null}
                       </span>
                     </td>
                   </tr>
@@ -458,13 +467,13 @@ function ImageVersionsModal({
       )}
 
       <p className="hint" style={{ marginTop: 12 }}>
-        草稿版本可编辑 / 发布；已发布版本固定不可改，可预热到节点或停用（停用后不可再发布）。
+        已发布版本固定不可改。恢复停用版本前将核验原摘要及相关模板。
       </p>
     </Modal>
   );
 }
 
-function ImageModal({
+export function ImageModal({
   image,
   onClose,
   onDone,
@@ -539,7 +548,7 @@ function ImageModal({
   );
 }
 
-function ImageVersionModal({
+export function ImageVersionModal({
   image,
   version,
   onClose,

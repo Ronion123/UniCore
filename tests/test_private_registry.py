@@ -22,6 +22,49 @@ DIGEST = "sha256:" + "a" * 64
 REF = "harbor.local/base/nested/alpine@" + DIGEST
 
 
+def test_harbor_artifact_listing_preserves_size_and_push_time(monkeypatch):
+    adapter = HarborAdapter.__new__(HarborAdapter)
+    adapter.project = "base"
+    monkeypatch.setattr(adapter, "_list", lambda suffix, limit: [
+        {"type": "IMAGE", "digest": DIGEST, "tags": [{"name": "1.0"}],
+         "size": 1234, "push_time": "2026-12-23T10:00:00Z"},
+        {"type": "CHART", "digest": "ignored"},
+    ])
+    assert adapter.artifacts("base/nested/alpine") == [{
+        "digest": DIGEST, "tags": ["1.0"], "size_bytes": 1234,
+        "pushed_at": "2026-12-23T10:00:00Z",
+    }]
+
+
+def test_harbor_delete_rechecks_tags_and_encodes_nested_repository(monkeypatch):
+    adapter = HarborAdapter.__new__(HarborAdapter)
+    adapter.project = "base"
+    calls = []
+    adapter._client = SimpleNamespace(cookies=SimpleNamespace(clear=lambda: None))
+    monkeypatch.setattr(adapter, "_read", lambda path: SimpleNamespace(json=lambda: {"digest": DIGEST, "tags": [{"name": "one"}]}))
+    monkeypatch.setattr(adapter, "_request", lambda method, path: calls.append((method, path)) or SimpleNamespace(status_code=204))
+    with pytest.raises(RegistryError) as exc:
+        adapter.delete_artifact("base/nested/alpine", DIGEST, ["old"])
+    assert exc.value.status_code == 409 and not calls
+    adapter.delete_artifact("base/nested/alpine", DIGEST, ["one"])
+    assert calls == [("DELETE", "/api/v2.0/projects/base/repositories/nested%252Falpine/artifacts/" + DIGEST)]
+
+
+def test_delete_empty_repository_checks_all_artifact_types(monkeypatch):
+    adapter = HarborAdapter.__new__(HarborAdapter)
+    adapter.project = "base"
+    adapter._client = SimpleNamespace(cookies=SimpleNamespace(clear=lambda: None))
+    calls = []
+    monkeypatch.setattr(adapter, "_read", lambda path, **kw: SimpleNamespace(json=lambda: [{"type": "CHART"}]))
+    monkeypatch.setattr(adapter, "_request", lambda method, path: calls.append((method, path)) or SimpleNamespace(status_code=204))
+    with pytest.raises(RegistryError) as exc:
+        adapter.delete_empty_repository("base/nested/alpine")
+    assert exc.value.status_code == 409 and not calls
+    monkeypatch.setattr(adapter, "_read", lambda path, **kw: SimpleNamespace(json=lambda: []))
+    adapter.delete_empty_repository("base/nested/alpine")
+    assert calls == [("DELETE", "/api/v2.0/projects/base/repositories/nested%252Falpine")]
+
+
 def test_credential_binding_rotation_and_no_plaintext_fallback(tmp_path, monkeypatch):
     file = tmp_path / "ring"
     monkeypatch.setattr(settings, "registry_key_file", str(file))

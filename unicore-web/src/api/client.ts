@@ -33,6 +33,7 @@ type QueryValue = string | number | boolean | null | undefined;
 
 export interface RequestOptions {
   method?: string;
+  headers?: Record<string, string>;
   query?: Record<string, QueryValue>;
   body?: unknown;
   form?: Record<string, QueryValue>;
@@ -78,7 +79,7 @@ async function parseError(res: Response): Promise<ApiError> {
 
 export async function request<T = unknown>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', query, body, form } = options;
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...options.headers };
   let payload: BodyInit | undefined;
 
   if (form) {

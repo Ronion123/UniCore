@@ -26,6 +26,7 @@ from .routers import (
     registries,
     sessions,
     templates,
+    workshop,
 )
 from .runtime_leader import LeaderLock
 from .runtime_maintenance import maintenance_loop
@@ -94,6 +95,7 @@ app.include_router(catalog.router, prefix=settings.admin_prefix)
 app.include_router(templates.router, prefix=settings.admin_prefix)
 app.include_router(guide_docs.router, prefix=settings.admin_prefix)
 app.include_router(image_builds.router, prefix=settings.admin_prefix)
+app.include_router(workshop.router, prefix=settings.admin_prefix)
 app.include_router(console.router, prefix=settings.admin_prefix)
 app.include_router(platforms.router, prefix=settings.admin_prefix)
 app.include_router(sessions.router, prefix=settings.admin_prefix)

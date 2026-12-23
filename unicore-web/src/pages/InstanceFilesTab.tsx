@@ -33,6 +33,7 @@ export default function InstanceFilesTab({
   const [prompt, setPrompt] = useState<'mkdir' | 'new' | null>(null);
   const [promptValue, setPromptValue] = useState('');
   const [promptBusy, setPromptBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
 
   const listState = useAsync<FileListOut>(
@@ -125,16 +126,45 @@ export default function InstanceFilesTab({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > 4 * 1024 ** 3) {
+      message.error('文件不能超过 4 GiB');
+      return;
+    }
+    const chunkSize = 32 * 1024 ** 2;
+    let chunkDir = '';
     try {
-      await api.upload(self + '/upload', file, {
-        dir_path: path,
-        instance_no: instanceNo,
-        overwrite: 'false',
-      });
+      setUploadProgress(0);
+      if (file.size <= chunkSize) {
+        await api.upload(self + '/upload', file, { dir_path: path, instance_no: instanceNo, overwrite: 'false' });
+      } else {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        const uploadId = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+        const name = '.uc-upload-' + uploadId;
+        chunkDir = path ? path + '/' + name : name;
+        await api.post(self + '/mkdir', undefined, { path: chunkDir, instance_no: instanceNo });
+        const count = Math.ceil(file.size / chunkSize);
+        for (let i = 0; i < count; i++) {
+          const part = new File([file.slice(i * chunkSize, (i + 1) * chunkSize)], String(i).padStart(6, '0') + '.part');
+          await api.upload(self + '/upload', part, { dir_path: chunkDir, instance_no: instanceNo, overwrite: 'false' });
+          setUploadProgress(Math.round((i + 1) * 100 / count));
+        }
+        await api.form(self + '/assemble', {
+          dir_path: path, instance_no: instanceNo, upload_id: uploadId, filename: file.name,
+          count, size: file.size,
+        });
+        chunkDir = '';
+      }
       message.success('已上传 ' + file.name);
       listState.reload(true);
     } catch (err) {
+      if (chunkDir) {
+        try { await api.del(self, { path: chunkDir, instance_no: instanceNo, recursive: true }); }
+        catch { /* interrupted chunks can be removed from the file list */ }
+      }
       message.error((err as Error).message || '上传失败');
+    } finally {
+      setUploadProgress(null);
     }
   }
 
@@ -166,8 +196,8 @@ export default function InstanceFilesTab({
           style={{ display: 'none' }}
           onChange={onUpload}
         />
-        <button className="btn btn--sm" type="button" onClick={() => uploadRef.current?.click()}>
-          <UploadOutlined /> 上传文件
+        <button className="btn btn--sm" type="button" disabled={uploadProgress !== null} onClick={() => uploadRef.current?.click()}>
+          <UploadOutlined /> {uploadProgress === null ? '上传文件' : `上传中 ${uploadProgress}%`}
         </button>
         <button className="btn btn--sm" type="button" onClick={() => { setPromptValue(''); setPrompt('mkdir'); }}>
           新建目录

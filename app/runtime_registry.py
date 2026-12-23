@@ -207,11 +207,54 @@ class HarborAdapter(RegistryAdapter):
     def artifacts(self, name):
         relative = repository(name, self.project).split("/", 1)[1]
         encoded = quote(quote(relative, safe=""), safe="")
-        return [{"digest": row["digest"], "tags": [t["name"] for t in row.get("tags") or []]}
+        return [{"digest": row["digest"], "tags": [t["name"] for t in row.get("tags") or []],
+                 "size_bytes": row.get("size"), "pushed_at": row.get("push_time")}
                 for row in self._list(f"/{encoded}/artifacts", 500) if row.get("type") == "IMAGE"]
+
+    def delete_artifact(self, name, digest, expected_tags):
+        if not DIGEST.fullmatch(digest):
+            raise RegistryError("摘要格式不正确", status_code=422)
+        relative = repository(name, self.project).split("/", 1)[1]
+        encoded = quote(quote(relative, safe=""), safe="")
+        path = f"/api/v2.0/projects/{self.project}/repositories/{encoded}/artifacts/{digest}"
+        try:
+            artifact = self._read(path).json()
+        except RegistryError as exc:
+            if exc.status_code in (401, 403):
+                raise RegistryError("Harbor 账号密码错误或没有访问权限", status_code=exc.status_code) from None
+            raise
+        tags = sorted(t["name"] for t in artifact.get("tags") or [])
+        if artifact.get("digest") != digest or tags != sorted(expected_tags):
+            raise RegistryError("制品或标签已变化，请刷新列表后重新确认", status_code=409)
+        # Harbor may set browser session cookies on GET. Send the destructive
+        # API call with the supplied Basic credentials, not a CSRF-bound session.
+        self._client.cookies.clear()
+        result = self._request("DELETE", path)
+        if result.status_code in (401, 403):
+            raise RegistryError("Harbor 账号密码错误或没有删除权限", status_code=result.status_code)
+        if result.status_code == 404:
+            raise RegistryError("制品已不存在，请刷新列表", status_code=404)
+        if result.status_code not in (200, 202, 204):
+            raise RegistryError(f"Harbor 删除失败 HTTP {result.status_code}", status_code=502)
 
     def list_tags(self, name):
         return [t for a in self.artifacts(name) for t in a["tags"]]
+
+    def delete_empty_repository(self, name):
+        relative = repository(name, self.project).split("/", 1)[1]
+        encoded = quote(quote(relative, safe=""), safe="")
+        path = f"/api/v2.0/projects/{self.project}/repositories/{encoded}"
+        response = self._read(path + "/artifacts", params={"page": 1, "page_size": 1})
+        if response.json():
+            raise RegistryError("仓库不为空，请刷新列表", status_code=409)
+        self._client.cookies.clear()
+        result = self._request("DELETE", path)
+        if result.status_code in (401, 403):
+            raise RegistryError("Harbor 账号密码错误或没有删除权限", status_code=result.status_code)
+        if result.status_code == 404:
+            raise RegistryError("仓库已不存在，请刷新列表", status_code=404)
+        if result.status_code not in (200, 202, 204):
+            raise RegistryError(f"Harbor 删除失败 HTTP {result.status_code}", status_code=502)
 
     def resolve(self, name, ref, expected=None):
         name = repository(name, self.project)

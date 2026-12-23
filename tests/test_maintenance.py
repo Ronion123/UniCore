@@ -62,6 +62,20 @@ def _instance(**overrides):
     return SimpleNamespace(**values)
 
 
+def test_missing_workshop_container_is_not_rebuilt(monkeypatch):
+    session_id = uuid.uuid4()
+    instance = _instance(session_id=session_id)
+    db = _FakeDb([instance])
+    session = SimpleNamespace(external_ref={"workshop_task_id": "test"}, status="active", platform_id=None)
+    db.get = lambda model, key: session if model is maintenance.SessionRow and key == session_id else None
+    monkeypatch.setattr(maintenance, "agent_list_instances", lambda **_: [])
+    monkeypatch.setattr(maintenance, "_maybe_close_session", lambda *_: None)
+    result = maintenance.reconcile(db)
+    assert instance.status == "failed"
+    assert "未保存" in instance.last_error
+    assert result["rebuilt"] == 0
+
+
 def test_reap_expired_marks_expired_and_deletes_agent_container(monkeypatch):
     instance = _instance()
     called = []

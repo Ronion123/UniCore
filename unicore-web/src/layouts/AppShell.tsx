@@ -11,7 +11,6 @@ import {
   FieldTimeOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  PictureOutlined,
   PlusOutlined,
   SlidersOutlined,
 } from '@ant-design/icons';
@@ -24,6 +23,7 @@ interface NavItem {
   label: string;
   icon: JSX.Element;
   countKey?: 'instances' | 'templates' | 'images' | 'profiles';
+  children?: Array<{ to: string; label: string }>;
 }
 
 const NAV: Array<{ group: string; items: NavItem[] }> = [
@@ -36,9 +36,9 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
     group: '环境',
     items: [
       { to: '/templates', label: '模板', icon: <ContainerOutlined />, countKey: 'templates' },
-      { to: '/images', label: '镜像', icon: <PictureOutlined />, countKey: 'images' },
-      { to: '/image-builds', label: '镜像构建', icon: <BuildOutlined /> },
-      { to: '/registries', label: '镜像仓库', icon: <DatabaseOutlined /> },
+      { to: '/workshop', label: '实训环境工坊', icon: <BuildOutlined /> },
+      { to: '/image-management/list', label: '镜像管理', icon: <DatabaseOutlined />,
+        children: [{ to: '/image-management/config', label: '镜像配置' }, { to: '/image-management/list', label: '镜像列表' }] },
       { to: '/profiles', label: '资源规格', icon: <SlidersOutlined />, countKey: 'profiles' },
     ],
   },
@@ -59,9 +59,9 @@ const CRUMB: Record<string, string> = {
   '/': '总览',
   '/instances': '实例',
   '/templates': '模板',
-  '/images': '镜像',
-  '/image-builds': '镜像构建',
-  '/registries': '镜像仓库',
+  '/workshop': '实训环境工坊',
+  '/image-management/list': '镜像管理 / 镜像列表',
+  '/image-management/config': '镜像管理 / 镜像配置',
   '/profiles': '资源规格',
   '/nodes': '节点',
   '/events': '审计',
@@ -127,6 +127,7 @@ export default function AppShell() {
               {group.items.map((item) => {
                 const count = countOf(item.countKey);
                 return (
+                  <div key={item.to}>
                   <NavLink
                     key={item.to}
                     to={item.to}
@@ -138,6 +139,13 @@ export default function AppShell() {
                     <span className="label">{item.label}</span>
                     {count !== undefined && count > 0 ? <span className="count">{count}</span> : null}
                   </NavLink>
+                  {item.children && !collapsed ? <div style={{ paddingLeft: 20 }}>
+                    {item.children.map((child) => <NavLink key={child.to} to={child.to}
+                      className={({ isActive }) => `nav-item${isActive ? ' is-active' : ''}`}>
+                      <span className="label">{child.label}</span>
+                    </NavLink>)}
+                  </div> : null}
+                  </div>
                 );
               })}
             </div>

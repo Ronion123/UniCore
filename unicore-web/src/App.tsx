@@ -11,7 +11,8 @@ import NodesPage from './pages/NodesPage';
 import EventsPage from './pages/EventsPage';
 import DocsPage from './pages/DocsPage';
 import DocsManagePage from './pages/DocsManagePage';
-import ImageBuildsPage from './pages/ImageBuildsPage';
+import WorkshopPage from './pages/WorkshopPage';
+import ImageManagementPage from './pages/ImageManagementPage';
 
 export default function App() {
   return (
@@ -21,9 +22,13 @@ export default function App() {
         <Route path="/instances" element={<InstancesPage />} />
         <Route path="/instances/:sessionNo/:instanceNo" element={<InstanceDetailPage />} />
         <Route path="/templates" element={<TemplatesPage />} />
-        <Route path="/images" element={<ImagesPage />} />
-        <Route path="/image-builds" element={<ImageBuildsPage />} />
-        <Route path="/registries" element={<RegistriesPage />} />
+        <Route path="/images" element={<Navigate to="/image-management/list" replace />} />
+        <Route path="/image-builds" element={<Navigate to="/workshop" replace />} />
+        <Route path="/workshop" element={<WorkshopPage />} />
+        <Route path="/registries" element={<Navigate to="/image-management/config" replace />} />
+        <Route path="/image-management/config" element={<RegistriesPage />} />
+        <Route path="/image-management/list" element={<ImageManagementPage />} />
+        <Route path="/image-management/registered" element={<ImagesPage />} />
         <Route path="/profiles" element={<ProfilesPage />} />
         <Route path="/nodes" element={<NodesPage />} />
         <Route path="/events" element={<EventsPage />} />

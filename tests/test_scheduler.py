@@ -15,6 +15,21 @@ from app.runtime_scheduler import (
 )
 
 
+def test_business_external_ref_does_not_trigger_workshop_validation():
+    from app.models import Session, TemplateRelease
+    from app.runtime_scheduler import _release_runtime_options
+    sid, rid = uuid.uuid4(), uuid.uuid4()
+    session = SimpleNamespace(id=sid, platform_id=uuid.uuid4(), template_release_id=rid,
+                              external_ref={"workshop_validation": "business-owned-value"})
+    release = SimpleNamespace(mount_path="/project", command=None, env={"EXAMPLE": "yes"},
+                              probe_path=None, probe_timeout_seconds=60)
+    class Db:
+        def get(self, model, key):
+            return session if model is Session else release if model is TemplateRelease else None
+    options = _release_runtime_options(Db(), SimpleNamespace(session_id=sid))
+    assert options["mount_path"] == "/project" and options["env"] == {"EXAMPLE": "yes"}
+
+
 def _node(
     name: str,
     *,

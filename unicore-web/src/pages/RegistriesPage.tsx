@@ -41,6 +41,15 @@ export default function RegistriesPage() {
     }
   }
 
+  async function toggleDefault(r: RegistryItem) {
+    try {
+      const path = `/registries/${encodeURIComponent(r.id)}/workshop-default`;
+      if (r.workshop_default) await api.del(path); else await api.post(path);
+      message.success(r.workshop_default ? '已取消默认，新环境将沿用基础镜像仓库' : '已设为新环境默认保存仓库');
+      state.reload();
+    } catch (e) { message.error((e as Error).message); }
+  }
+
   function remove(r: RegistryItem) {
     modal.confirm({
       title: '删除镜像仓库',
@@ -62,8 +71,8 @@ export default function RegistriesPage() {
   return (
     <>
       <PageHead
-        title="镜像仓库"
-        subtitle="对接 Docker Registry v2 / Harbor：浏览制品、按摘要导入为镜像版本、预热到节点；Harbor 自带控制台可在新标签打开。"
+        title="镜像配置"
+        subtitle="管理镜像仓库连接、凭证和健康状态。镜像与版本可在「镜像列表」中查看。"
         actions={
           <>
             <button className="btn btn--sm" type="button" onClick={() => state.reload()}>
@@ -110,6 +119,7 @@ export default function RegistriesPage() {
               <Chip tone={hi.tone} dot>
                 {hi.label}
               </Chip>
+              {r.workshop_default ? <Chip tone="info">工坊默认保存</Chip> : null}
               <span className="actions">
                 {r.type === 'harbor' ? (
                   <a className="btn btn--sm" href={r.endpoint} target="_blank" rel="noopener noreferrer">
@@ -119,6 +129,9 @@ export default function RegistriesPage() {
                 <button className="btn btn--sm" type="button" onClick={() => verify(r)}>
                   测试
                 </button>
+                {r.type === 'harbor' && r.status === 'active' ? <button className="btn btn--sm" type="button" onClick={() => toggleDefault(r)}>
+                  {r.workshop_default ? '取消默认' : '设为工坊默认'}
+                </button> : null}
                 <button className="btn btn--sm" type="button" onClick={() => setBrowseReg(r)}>
                   浏览
                 </button>

@@ -331,6 +331,13 @@ async def upload_file(
         raise HTTPException(exc.status_code, str(exc)) from exc
 
 
+@app.post("/v1/instances/{instance_id}/files/assemble")
+def assemble_upload(instance_id: str, dir_path: str = Form(""), upload_id: str = Form(...),
+                    filename: str = Form(...), count: int = Form(...), size: int = Form(...),
+                    _: None = Depends(require_agent_token)):
+    return _call(_service_or_503().assemble_upload, instance_id, dir_path, upload_id, filename, count, size)
+
+
 @app.get("/v1/instances/{instance_id}/files/content")
 def read_file_content(instance_id: str, path: str = "", _: None = Depends(require_agent_token)):
     service = _service_or_503()
